@@ -1002,3 +1002,20 @@ test('縮圖程式當掉時，面板顯示真正的錯誤，不是最後一行�
   expect(text).not.toContain('Node.js')
   await ui.unmount()
 })
+
+test('① 的「確定」連按只送出一則訊息', async ($, on) => {
+  const fs = fakeFs(on)
+  const { submitted } = engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['fast-tour'], reason: '截圖完整', scenes: 4 })
+  await ui.redraw()
+  const before = submitted.length
+  await Promise.all([ui.press({ key: 'confirm' }), ui.press({ key: 'confirm' })])
+  expect(submitted.length).toBe(before + 1)
+  expect(submitted.at(-1)).toMatch(/^① 選好了：/)
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'confirm' })).toBeFalsy()
+  await ui.unmount()
+})
