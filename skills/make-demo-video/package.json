@@ -1,6 +1,6 @@
 {
   "name": "make-demo-video",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "把 repo、網址或文字變成一支 demo 影片（MP4＋GIF）",
