@@ -999,10 +999,17 @@ export const register: Register = on => {
       <Button key={key} label={`${isOn ? '●' : '○'} ${label}`} variant={isOn ? 'primary' : 'secondary'} onPress={onPress} />
     )
     const confirm = async () => {
-      const x = await read($, run)
+      // 連按時第二下可能在第一下改完狀態前就進來（update 不是原子的）：用 serial 排隊，
+      // 只有「選擇中 → 確定」真的切換的那一下才往下送訊息
+      const x = await serial(async () => {
+        const y = await read($, run)
+        if (!y.isPicking) return null
+        await update($, run, z => ({ ...z, isChosen: true, isPicking: false, pickedFrom: null }))
+        return y
+      })
+      if (!x) return
       const was = x.pickedFrom
       const now = x.choice
-      await update($, run, y => ({ ...y, isChosen: true, isPicking: false, pickedFrom: null }))
       const cut = cuts.find(k => k.id === now.cut)
       const isGen = cut?.mode === 'generate'
       const hasScenes = !isGen && !cut?.fixedShots
