@@ -79,6 +79,8 @@ claude plugin test .
 node skills/make-demo-video/scripts/thumbs.mjs --check
 ```
 
+To change the code or add a cut or shot template, start with the [architecture notes](docs/architecture.md) (in Traditional Chinese).
+
 ### License
 
 MIT, see [LICENSE](/LICENSE).
