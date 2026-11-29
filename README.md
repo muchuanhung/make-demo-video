@@ -77,6 +77,8 @@ claude plugin test .
 node skills/make-demo-video/scripts/thumbs.mjs --check
 ```
 
+想改程式、加剪法或鏡頭模板，先看[架構與開發說明](docs/architecture.md)。
+
 ### 授權
 
 MIT，見 [LICENSE](/LICENSE)。

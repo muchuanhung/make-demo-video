@@ -1,0 +1,271 @@
+# 架構與開發說明
+
+給想改程式、加剪法或加鏡頭模板的開發者。怎麼安裝、怎麼用，見 [README](../README.md)。
+
+## 一句話
+
+make-demo-video 是一個 Claude Code plugin，由三塊組成：
+
+- **skill**：寫給 Claude 讀的流程說明，帶它走完四步。
+- **mod**：VS Code 旁邊的四步進度面板。
+- **一組 Node 腳本**：負責截圖、檢查與算圖。
+
+影片不是錄螢幕。每一格都是「時間 t 的純函式」：瀏覽器打開一頁播放器，腳本逐格呼叫 `window.seek(t)` 並截圖，再交給 ffmpeg 合成 MP4 和 GIF。
+
+## 架構圖
+
+```mermaid
+flowchart LR
+  user([使用者])
+  subgraph CC[Claude Code]
+    claude[Claude<br/>照 SKILL.md 與 cut.md 做事]
+    panel[mod 面板<br/>hooks/register.tsx]
+  end
+  subgraph skill[skills/make-demo-video]
+    md[SKILL.md<br/>cuts/*/cut.md]
+    scripts[scripts/*.mjs]
+    player[player/<br/>player.js・player.css]
+  end
+  subgraph out[輸出資料夾 docs/demo/]
+    files[script.md・style.json<br/>storyboard.json 或 reel.html<br/>截圖＋錨點檔]
+    result[demo.mp4・demo.gif・demo.html]
+  end
+  chrome[(Chrome<br/>playwright-core)]
+  ffmpeg[(ffmpeg-static)]
+
+  user -- /make-demo-video --> claude
+  user -- 按鈕、改字、排序 --> panel
+  claude -- 讀 --> md
+  claude -- 寫檔、跑腳本 --> files
+  claude -- show_options / show_concepts --> panel
+  panel -- 從工具呼叫認出進度 --> claude
+  panel -- 直接改檔、跑 frames.mjs --> files
+  panel -- 按鈕變成下一則訊息 --> claude
+  scripts -- 讀 --> files
+  scripts -- 組播放器頁面 --> player
+  scripts -- 逐格 seek＋截圖 --> chrome
+  scripts -- 合成 --> ffmpeg
+  ffmpeg --> result
+```
+
+三塊之間只透過**輸出資料夾裡的檔案**和**對話訊息**溝通，彼此不呼叫對方的函式：
+
+- Claude 寫檔、跑腳本。
+- 面板從 Claude 的工具呼叫認出進度，使用者在面板上的操作要嘛直接改檔，要嘛變成一則訊息送回給 Claude。
+- 腳本只讀檔、寫檔。
+
+## 目錄
+
+| 路徑 | 是什麼 |
+|---|---|
+| `.claude-plugin/` | plugin 與 marketplace 的設定 |
+| `hooks/register.tsx` | mod 面板：四步進度、兩個 MCP 工具（`show_options`、`show_concepts`）、所有按鈕 |
+| `hooks/register.test.tsx` | 面板的測試，檔案系統與指令都用記憶體裡的假資料 |
+| `types/index.d.ts` | 面板狀態的型別（`Run`、`Choice`、`SceneRow`…） |
+| `skills/make-demo-video/SKILL.md` | 給 Claude 的四步流程，以及面板會送來的每一種訊息該怎麼處理 |
+| `skills/make-demo-video/cuts/<id>/` | 剪法包：`meta.json`、`cut.md`、`thumb.png`，生成式剪法另有 `kit.html` |
+| `skills/make-demo-video/styles/` | 內建風格檔與面板用的縮圖 |
+| `skills/make-demo-video/player/` | 播放器：分鏡表＋風格 → 任一時間點的畫面 |
+| `skills/make-demo-video/scripts/` | 所有 Node 腳本與它們的測試 |
+| `examples/` | 範例分鏡表與 README 的 showreel |
+
+## 兩條算圖管線
+
+剪法分成兩種，算圖的路徑也不同。
+
+### 鏡頭模板剪法（fast-tour、walkthrough）
+
+Claude 只寫高階的分鏡表：每一幕挑一個鏡頭模板（`shot`），再填上字和錨點。從分鏡表到影片的每一步都在程式裡，所以**同一份分鏡表永遠算出同一支片**。
+
+```mermaid
+flowchart TD
+  sb[storyboard.json<br/>每幕 shot＋heading＋image＋to] --> load
+  anchors[截圖旁的錨點檔<br/>home-full.json] --> load
+  subgraph load[lib.mjs loadStoryboard]
+    exp[shots.mjs expandShots<br/>walkthrough.mjs expandWalk<br/>模板展開成低階幕 kind]
+    val[欄位檢查<br/>錯誤就丟出、擋下算圖]
+    cam[planPages → camera.mjs planCamera<br/>page 幕的運鏡排成關鍵格]
+    lint[lintShots＋攝影機提醒<br/>提醒不擋算圖]
+    exp --> val --> cam --> lint
+  end
+  load --> build[lib.mjs buildPlayer<br/>分鏡表、風格、截圖 base64、cameraRuntime<br/>全部內嵌進一個 HTML]
+  style[style.json 或內建風格] --> build
+  build --> html[demo.player.html]
+  html --> render[render.mjs<br/>逐格 seek t → 截 JPEG → ffmpeg stdin]
+  html --> frames[frames.mjs<br/>每幕一格縮圖＋lint.json，給面板]
+  music[soundtrack.mjs<br/>照節拍合成 WAV] --> render
+  render --> mp4[demo.mp4] --> gif[demo.gif]
+  render --> page[result-page.mjs<br/>demo.html 結果頁]
+```
+
+重點：
+
+- **模板在 Node 端展開**（`shots.mjs`、`walkthrough.mjs`），播放器只認得低階幕別（`KINDS`：title、phone、card、page…）。所以加模板通常不用動播放器。
+- **錨點檔**是 `capture.mjs --full` 截長圖時一起寫的，記錄頁面上每段標題的位置。分鏡表寫的是「捲到哪段字」，不寫像素；找不到那段字就擋下來，並列出截圖上有哪些字。
+- **錯誤和提醒分兩層**：`loadStoryboard` 遇到錯誤會丟出例外，擋下算圖；`lintShots` 和攝影機檢查只回傳提醒，例如字停不夠久、相鄰兩幕太像。提醒交給 Claude 修，`check.mjs` 只跑這一層，不開瀏覽器，一秒內完成。
+- **動態模糊**：`--motion-blur N` 讓每格拍 N 張再用 ffmpeg 的 `tmix` 平均，但子格不跨過換幕，硬切才不會疊影。
+- **配樂**：`soundtrack.mjs` 不用音檔，照節拍和每句的起點用程式合成，雜訊用固定種子，同一份分鏡表每次算出一樣的聲音。
+
+### 生成式剪法（signature）
+
+招牌片沒有鏡頭模板。Claude 從 `cuts/signature/kit.html` 複製骨架，每次從零寫一份 `reel.html`，只改 `SIGNATURE`、元素和 `seek` 三段。不同的片子概念不同，但定稿後的 `reel.html` 重算永遠是同一支片。
+
+```mermaid
+flowchart LR
+  script[script.md<br/>鎖住的文案] --> beats
+  reel[reel.html<br/>window.SIGNATURE＋seek t＋renderAudio] --> beats
+  subgraph beats[signature.mjs beats]
+    s1[靜態檢查<br/>不准用 CSS animation、計時器]
+    s2[每拍一張縮圖<br/>beats/beats.json・beats-sheet.png]
+    s3[自動檢查<br/>畫面上的字都來自腳本<br/>關鍵句在指定時間看得到整句<br/>每拍都有動作 PSNR ≤ 50<br/>最後一格接回第一格]
+  end
+  beats -- 檢查通過 --> panel[面板畫逐拍分鏡板]
+  panel -- 合成影片 --> render[signature.mjs render<br/>60fps・動態模糊<br/>配樂用 renderAudio，沒寫就用 soundtrack.mjs]
+  render --> outv[demo.mp4・demo.gif・demo.html]
+```
+
+`reel.html` 跟播放器遵守同一個合約：`window.seek(t)` 畫出第 t 秒，`window.ready` 表示字型載入完、可以開始截圖。
+
+### 結果頁（兩條管線共用）
+
+`result-page.mjs` 產生 `demo.html`，兩條管線算完都會呼叫它：
+
+- 顏色、字型、圓角取自這支影片的風格；招牌片沒有 `style.json`，由 `signature.mjs` 的 `resultLook` 從 `reel.html` 讀到的配色與字型組出一份風格，標題取腳本第一句。卡片上的灰字和重點色上的字一律經過 `readableMuted`、`readableOnAccent`，對比不到 4.5 時自動換成看得清楚的顏色（深底招牌片也看得到字）。
+- 版面：直式影片是左影片右介紹，橫式和 1:1 是影片全寬、下載卡片排在下面。
+- 分鏡表有 `url` 時放一張 QR 卡片；角落的「用 make-demo-video 做的」出處卡由 `loadCredit` 讀 `.claude-plugin/plugin.json` 的 `repository` 產生，影片本身就指向這個 repo 時不重複放，不是以 plugin 形式安裝時不放。
+- 從本機（`file://`）打開時瀏覽器不理會 `<a download>`，所以頁面裡的小段 script 把下載按鈕改成直接開本機影片；放到網站上時照舊下載。
+
+## 共同的合約：每一格是 t 的純函式
+
+播放器（`player/player.js`）和每一份 `reel.html` 都只能照 `t` 算出畫面：
+
+- 不用 CSS animation、`transition`、`setTimeout` 或 `requestAnimationFrame`；預覽用的循環播放例外，它不參與算圖。
+- 隨機數用固定種子。
+- 字型載入、量好字寬以後才把 `window.ready` 設好。
+
+這樣算圖才能隨意跳到任一格、加子格做動態模糊，面板的縮圖也跟成片一致。改播放器時，`shots.mjs` 的 `TIMING` 和 `player.js` 的時間常數要一起改。
+
+## mod 面板
+
+面板在 `hooks/register.tsx`，用 Claude Code 的 mod API 寫成，狀態只有一個 atom：`run`，型別是 `types/index.d.ts` 的 `Run`。
+
+### 面板怎麼知道進度
+
+面板不靠 Claude 回報進度，而是從工具呼叫裡認出來：
+
+| 事件 | 面板做什麼 |
+|---|---|
+| `prompt.submit` 開頭是 `/make-demo-video` | 開始一次新的執行，打開面板 |
+| `tool.call` 是 Skill（make-demo-video） | 同上，給「Claude 自己決定用這個 skill」的情況 |
+| `tool.call` 寫了 `script.md`（Write 或 `cat > … <<EOF`） | 更新 ② 腳本，順便記下輸出資料夾 |
+| `tool.call` 寫了 `storyboard.json`，或跑了 `check.mjs --storyboard` | 更新 ③ 分鏡板，並在背景跑 `frames.mjs` 重算縮圖 |
+| `tool.call` 跑了 `signature.mjs beats` | 讀 `beats/beats.json`，畫逐拍分鏡板 |
+| `tool.call` 跑了 `render.mjs` 或 `signature.mjs render`，輸出裡有「花了 N 秒」 | ④ 完成；之後再改分鏡表或 `reel.html`，面板會標成「要重新合成」 |
+| `tool.run` `show_options` / `show_concepts` | 展開 ① 的選項或 ③ 的三個概念 |
+
+因為是從指令文字認路徑，指令前面先 `cd` 時要接上那個資料夾（見 `pathArg`、`writesIn`）。比 `startedAt` 還舊的 `storyboard.json` 不算這次的產出，除非 Claude 用 `check.mjs` 明確沿用它。
+
+### 使用者的操作去哪裡
+
+```mermaid
+sequenceDiagram
+  actor U as 使用者
+  participant P as 面板
+  participant F as 輸出資料夾
+  participant C as Claude
+  C->>P: show_options（推薦的剪法、理由）
+  U->>P: 選剪法、比例、秒數，按「確定」
+  P->>C: 下一則訊息「① 選好了：…」
+  C->>F: style.json、script.md、storyboard.json
+  P->>F: 看到寫檔 → 跑 frames.mjs
+  F-->>P: frames/scene-N.jpg、lint.json
+  U->>P: ↑ ↓ ✕、改字、秒數 − ＋
+  P->>F: 直接改 storyboard.json、script.md（不經過 Claude）
+  U->>P: ＋ 插一句、⟳ 重畫這一幕
+  P->>C: 訊息「插入一幕：…」「重畫第 N 幕：…」
+  C->>F: 只改那一幕
+  U->>P: ▶ 合成影片
+  P->>C: 訊息「合成影片：…用風格 X 算圖」
+  C->>F: render.mjs → demo.mp4、demo.gif、demo.html
+```
+
+規則：**能確定怎麼改的就由面板直接改檔**（排序、刪除、改字、改拍數），**需要判斷的就交給 Claude**（插一句、重畫、換剪法）。面板送出的每一種訊息開頭都是固定字樣，Claude 該怎麼處理寫在 `SKILL.md` 的「面板送來的訊息」表格。新增按鈕時，兩邊要一起改。
+
+### 面板的限制
+
+- VS Code 的面板沒有 Image 元件，縮圖要包成 base64 SVG，而面板輸出上限是 256KB。所以縮圖一律用小 JPEG，總量也有上限（`SVG_BUDGET`），超過的改顯示文字。
+- 面板上的編輯會照順序一個一個做（`serial`），連按時才不會讀到舊內容、互相蓋掉。
+- 沒有面板的環境（例如 `claude -p`）沒有 `show_options` 工具，Claude 會照 `SKILL.md` 改用 AskUserQuestion 問同樣的問題。
+
+## 輸出資料夾的檔案
+
+| 檔案 | 誰寫 | 誰讀 |
+|---|---|---|
+| `style.json` | Claude（① 從素材取色） | render、frames、結果頁 |
+| `script.md` | Claude（②），面板改字時也會改 | 面板、`signature.mjs beats`（檢查畫面上的字） |
+| `<name>-full.png` ＋ `<name>-full.json` | `capture.mjs` | 分鏡表的 `image`、`to`；`shots.mjs` 找錨點 |
+| `storyboard.json` | Claude（③），面板排序、刪除、改拍數時也會改 | `check.mjs`、`frames.mjs`、`render.mjs` |
+| `frames/scene-N.jpg`、`frames/lint.json` | `frames.mjs` | 面板 |
+| `reel.html`、`beats.md` | Claude（招牌片） | `signature.mjs` |
+| `beats/beats.json`、`beats-sheet.png` | `signature.mjs beats` | 面板、Claude |
+| `demo.player.html` | `render.mjs` | 瀏覽器預覽，會循環播放 |
+| `demo.mp4`、`demo.gif`、`demo.html` | `render.mjs` / `signature.mjs render` | 使用者 |
+
+## 擴充
+
+### 新增一包剪法
+
+1. 開一個資料夾 `skills/make-demo-video/cuts/<id>/`。
+2. 寫 `meta.json`：
+   - 必填：`id`（跟資料夾同名）、`version`、`name`、`description`、`suits`、`needs`、`defaults`（`aspect`、`seconds`、`beat`）、`shots`。
+   - 選填：`fixedShots: true`（鏡頭段數固定）、`aspects`（只做得出某些比例時才寫）。
+   - `shots` 只能列 `shots.mjs` 的 `SHOTS` 或 `walkthrough.mjs` 的 `WALK_SHOTS` 裡已有的模板。
+3. 寫 `cut.md` 給 Claude 讀，至少要有「## 腳本」「## 鏡頭順序」「## 拍數」三節；生成式剪法則是「## 腳本」「## 概念」「## 逐拍」「## 檢查與修改」。
+4. 生成式剪法（`"mode": "generate"`）的 `shots` 留空陣列，另外附一份 `kit.html` 骨架。
+5. 做一張 `thumb.png`（320×180）：用 `sample/storyboard.json` 跑 `frames.mjs`，挑最能代表這種剪法的一格。
+6. 在 `SKILL.md` 的剪法表加一列，README 的「三種剪法」表也一起更新。
+
+面板會自己掃 `cuts/` 底下的資料夾，不用改面板。`cuts.test.mjs` 會檢查上面這些欄位和段落。
+
+### 新增一個鏡頭模板
+
+1. 在 `shots.mjs` 的 `SHOTS` 加一個模板：必填欄位、預設拍數，以及它怎麼展開成低階幕（`expandShots`）。操作示範的模板放 `walkthrough.mjs`。
+2. 只用得到現有低階幕別就不用動播放器；需要新的畫面時，才在 `lib.mjs` 的 `KINDS` 和 `player.js` 加新的幕別。
+3. 需要的話，在 `lintShots` 加這個模板的檢查，例如字停多久、畫面有沒有對上這句話。
+4. 在 `shots.test.mjs` 加測試，再更新 `SKILL.md` ③ 的鏡頭表，讓 Claude 知道有這個模板。
+
+### 新增一個內建風格
+
+在 `styles/` 加一份風格檔，欄位見 `SKILL.md` 的「風格檔格式」，再跑 `node skills/make-demo-video/scripts/thumbs.mjs` 重算縮圖和 `manifest.json`。
+
+## 測試與檢查
+
+```bash
+# 腳本的單元測試（node:test）
+cd skills/make-demo-video && npm install && npm test
+
+# 面板的測試，以及 plugin 結構檢查
+claude plugin test .
+claude plugin validate .
+
+# 風格縮圖是否跟風格檔同步
+node skills/make-demo-video/scripts/thumbs.mjs --check
+```
+
+測試只驗邏輯，不開瀏覽器算圖。改了播放器或鏡頭模板時，請另外用 `examples/weather-board/storyboard.json` 實際算一次，看一下成片：
+
+```bash
+node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-board/storyboard.json --style studio --out /tmp/demo-check --no-open
+```
+
+## 開發時的幾條規則
+
+- **Claude 執行 skill 時不改 skill 本身**：`SKILL.md` 規定 Claude 只寫輸出資料夾。開發者改 `player/`、`scripts/` 是正常的，但 Claude 跑流程時遇到做不到的效果，應該停下來回報，而不是改播放器繞過檢查。
+- **畫面上的字只能來自腳本**：鏡頭模板把 `heading` 原樣放上畫面；招牌片則由 `signature.mjs` 比對畫面上每段字和 `script.md`。新功能不要讓 Claude 有機會在畫面上自己編字。
+- **檢查寫成純函式**：`signatureProblems`、`lintShots`、`planCamera`、`page-actions.mjs` 都不需要瀏覽器，測試直接呼叫。新的檢查請照這個寫法。
+- **錯誤訊息要指到「哪一幕、哪個欄位、怎麼改」**：讀錯誤訊息的通常是 Claude，它要能照著修。
+
+## 已知限制
+
+- 只在 macOS 上實測過。
+- 操作示範還在實驗中：只做 16:9，面板不能直接增刪句子，要多示範一步就改 `script.md` 再請 Claude 照腳本重排。
