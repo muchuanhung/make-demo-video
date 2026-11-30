@@ -218,7 +218,7 @@ sequenceDiagram
 1. 開一個資料夾 `skills/make-demo-video/cuts/<id>/`。
 2. 寫 `meta.json`：
    - 必填：`id`（跟資料夾同名）、`version`、`name`、`description`、`suits`、`needs`、`defaults`（`aspect`、`seconds`、`beat`）、`shots`。
-   - 選填：`fixedShots: true`（鏡頭段數固定）、`aspects`（只做得出某些比例時才寫）。
+   - 選填：`fixedShots: true`（鏡頭段數固定）、`steps`（`fixedShots` 剪法的操作步數上下限，`script.md` 第 1 句是標語）、`aspects`（只做得出某些比例時才寫）。
    - `shots` 只能列 `shots.mjs` 的 `SHOTS` 或 `walkthrough.mjs` 的 `WALK_SHOTS` 裡已有的模板。
 3. 寫 `cut.md` 給 Claude 讀，至少要有「## 腳本」「## 鏡頭順序」「## 拍數」三節；生成式剪法則是「## 腳本」「## 概念」「## 逐拍」「## 檢查與修改」。
 4. 生成式剪法（`"mode": "generate"`）的 `shots` 留空陣列，另外附一份 `kit.html` 骨架。
@@ -268,4 +268,4 @@ node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-boa
 ## 已知限制
 
 - 只在 macOS 上實測過。
-- 操作示範還在實驗中：只做 16:9，面板不能直接增刪句子，要多示範一步就改 `script.md` 再請 Claude 照腳本重排。
+- 操作示範只做 16:9。
