@@ -26,6 +26,11 @@ if (!(Number.isInteger(sub) && sub >= 1 && sub <= 8)) {
   process.exit(2);
 }
 const outDir = path.resolve(args.out || path.dirname(args.storyboard));
+const cwd = process.cwd();
+if (outDir !== cwd && !outDir.startsWith(cwd + path.sep)) {
+  console.error(`--out 要在目前資料夾（${cwd}）裡面，不能用「..」跳到外面`);
+  process.exit(2);
+}
 const name = args.name || "demo";
 
 function run(cmd, cmdArgs) {
