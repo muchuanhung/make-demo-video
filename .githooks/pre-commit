@@ -1,0 +1,4 @@
+#!/bin/sh
+# commit 前檢查這次要 commit 的內容有沒有金鑰（見 tools/check-secrets.mjs）。
+# 啟用：git config core.hooksPath .githooks
+exec node "$(git rev-parse --show-toplevel)/tools/check-secrets.mjs" --staged

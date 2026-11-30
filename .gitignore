@@ -16,3 +16,8 @@ examples/*/frames/
 docs/talk/
 examples/muchuan-portfolio/
 examples/opening-reel/
+# 金鑰檔：金鑰放 repo 外面，萬一放在這裡也不會被 commit
+.env
+.env.*
+*.env
+!.env.example
