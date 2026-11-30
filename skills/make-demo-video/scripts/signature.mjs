@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { parseArgs, launchBrowser } from "./lib.mjs";
+import { parseArgs, launchBrowser, openFile } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { soundtrack, toWav, SAMPLE_RATE } from "./soundtrack.mjs";
 
@@ -350,7 +350,7 @@ async function render(htmlFile, args) {
     credit: await loadCredit(board.url),
   }));
   console.log(`結果頁 ${pageFile}`);
-  if (!args["no-open"] && process.platform === "darwin") spawn("open", [pageFile], { stdio: "ignore", detached: true }).unref();
+  if (!args["no-open"]) openFile(pageFile);
 }
 
 async function main() {

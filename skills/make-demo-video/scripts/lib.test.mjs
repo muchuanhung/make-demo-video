@@ -1,4 +1,4 @@
-// 分鏡表讀取與欄位檢查（loadStoryboard）的測試：node --test scripts/
+// 分鏡表讀取與欄位檢查（loadStoryboard）、長圖切段、算完圖打開結果頁（openFile）的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, copyFile, rm } from "node:fs/promises";
@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadStoryboard, fullPageSlices } from "./lib.mjs";
+import { loadStoryboard, fullPageSlices, openCommand, openFile } from "./lib.mjs";
+import { EventEmitter } from "node:events";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,4 +78,61 @@ test("fullPageSlices：超過上限（手機 2 倍圖 8524 高）時分段，每
   for (let i = 1; i < slices.length; i++) assert.equal(slices[i].y, slices[i - 1].y + slices[i - 1].height);
   const last = slices.at(-1);
   assert.equal(last.y + last.height, 8524);
+});
+
+// 算完圖打開結果頁：三個平台各用自己的指令，其他平台不打開
+test("openCommand：macOS 用 open、Windows 用 explorer、Linux 用 xdg-open，其他平台不打開", () => {
+  const file = "/tmp/out dir/demo.html";
+  assert.deepEqual(openCommand("darwin", file), { cmd: "open", args: [file] });
+  assert.deepEqual(openCommand("win32", "C:\\out dir\\demo.html"), { cmd: "explorer.exe", args: ["C:\\out dir\\demo.html"] });
+  assert.deepEqual(openCommand("linux", file), { cmd: "xdg-open", args: [file] });
+  assert.equal(openCommand("aix", file), null);
+});
+
+// 假的 spawn：記下呼叫，回傳一個可以觸發 error 事件的子程序
+function fakeSpawn() {
+  const calls = [];
+  const children = [];
+  const spawn = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    const child = new EventEmitter();
+    child.unref = () => { child.unrefed = true; };
+    children.push(child);
+    return child;
+  };
+  return { spawn, calls, children };
+}
+
+test("openFile：照平台呼叫對應的指令，不等它結束", () => {
+  const { spawn, calls, children } = fakeSpawn();
+  assert.equal(openFile("/tmp/demo.html", { platform: "linux", spawn, warn: () => {} }), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, "xdg-open");
+  assert.deepEqual(calls[0].args, ["/tmp/demo.html"]);
+  assert.equal(calls[0].opts.detached, true);
+  assert.equal(children[0].unrefed, true);
+});
+
+test("openFile：找不到指令（例如沒裝 xdg-open）只印提醒，不讓程式當掉", () => {
+  const { spawn, children } = fakeSpawn();
+  const warned = [];
+  openFile("/tmp/demo.html", { platform: "linux", spawn, warn: (m) => warned.push(m) });
+  // 沒有接住 error 事件時，emit 會直接丟出例外
+  assert.doesNotThrow(() => children[0].emit("error", Object.assign(new Error("spawn xdg-open ENOENT"), { code: "ENOENT" })));
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /xdg-open/);
+  assert.match(warned[0], /\/tmp\/demo\.html/);
+});
+
+test("openFile：spawn 當場丟出例外也不讓程式當掉", () => {
+  const warned = [];
+  const spawn = () => { throw new Error("EACCES"); };
+  assert.equal(openFile("/tmp/demo.html", { platform: "darwin", spawn, warn: (m) => warned.push(m) }), false);
+  assert.equal(warned.length, 1);
+});
+
+test("openFile：不支援的平台不呼叫任何指令", () => {
+  const { spawn, calls } = fakeSpawn();
+  assert.equal(openFile("/tmp/demo.html", { platform: "aix", spawn, warn: () => {} }), false);
+  assert.equal(calls.length, 0);
 });

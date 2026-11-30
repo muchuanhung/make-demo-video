@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn as nodeSpawn } from "node:child_process";
 import { chromium } from "playwright-core";
 import QRCode from "qrcode";
 import { PNG } from "pngjs";
@@ -269,6 +270,34 @@ export async function launchBrowser() {
     }
   }
   throw new Error("找不到可用的瀏覽器。請安裝 Google Chrome，或執行 npx playwright install chromium。");
+}
+
+/**
+ * 用系統預設的程式打開檔案（算完圖打開結果頁）要跑的指令；不支援的平台回傳 null。
+ * Windows 用 explorer.exe 而不是 cmd /c start：start 的引號規則麻煩，路徑有空白時容易打不開；explorer 只吃一個路徑參數。
+ */
+export function openCommand(platform, file) {
+  const cmd = { darwin: "open", win32: "explorer.exe", linux: "xdg-open" }[platform];
+  return cmd ? { cmd, args: [file] } : null;
+}
+
+/**
+ * 打開檔案，不等它結束。打不開（例如 Linux 沒裝 xdg-open）只印一行提醒，不讓算圖失敗：
+ * spawn 找不到指令時會發 error 事件，沒接住會讓整個程式當掉。回傳有沒有試著打開。
+ */
+export function openFile(file, { platform = process.platform, spawn = nodeSpawn, warn = console.log } = {}) {
+  const command = openCommand(platform, file);
+  if (!command) return false;
+  const fail = (err) => warn(`沒辦法自動打開（${command.cmd}：${err.message}），請自己打開 ${file}`);
+  try {
+    const child = spawn(command.cmd, command.args, { stdio: "ignore", detached: true });
+    child.on("error", fail);
+    child.unref();
+    return true;
+  } catch (err) {
+    fail(err);
+    return false;
+  }
 }
 
 export function escapeHtml(text) {
