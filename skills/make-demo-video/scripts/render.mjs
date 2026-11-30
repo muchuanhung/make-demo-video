@@ -7,7 +7,7 @@ import { once } from "node:events";
 import path from "node:path";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings } from "./lib.mjs";
+import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile } from "./lib.mjs";
 import { resultPage, loadCredit } from "./result-page.mjs";
 import { soundtrack, toWav, musicPlan, SAMPLE_RATE } from "./soundtrack.mjs";
 
@@ -133,7 +133,7 @@ async function main() {
   }
   console.log(`結果頁 ${page}`);
   console.log(`預覽  ${playerFile}（瀏覽器直接開，不用重新算圖）`);
-  if (!args["no-open"] && process.platform === "darwin") spawn("open", [page], { stdio: "ignore", detached: true }).unref();
+  if (!args["no-open"]) openFile(page);
 }
 
 main().catch((err) => {
