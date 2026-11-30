@@ -68,7 +68,11 @@ function fakeFs(on: On, failReads?: RegExp) {
  * engine 的其餘部分：送出的訊息記在 submitted，跑過的指令記在 runs。
  * frames.mjs 被呼叫時，照當下的分鏡表幕數「產生」縮圖檔；framesExit 不是 0 時模擬失敗。
  */
-function engine(on: On, fs: ReturnType<typeof fakeFs>, opts: { toolStdout?: string; framesExit?: number; framesStderr?: string; lint?: object[] } = {}) {
+function engine(
+  on: On,
+  fs: ReturnType<typeof fakeFs>,
+  opts: { toolStdout?: string; framesExit?: number; framesStderr?: string; lint?: object[]; holdFrames?: () => Promise<void> } = {},
+) {
   const submitted: string[] = []
   const runs: string[][] = []
   on('clock.now', () => ({ value: fs.now() }))
@@ -90,9 +94,11 @@ function engine(on: On, fs: ReturnType<typeof fakeFs>, opts: { toolStdout?: stri
     if (cd) cwd = cd.startsWith('/') ? cd : `${cwd}/${cd}`
     return { result: { stdout: opts.toolStdout ?? '' } }
   })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const argv = [...e.argv]
     runs.push(argv)
+    // 模擬 frames.mjs 跑很久：等測試放行才「產生」縮圖
+    if (opts.holdFrames && argv.some(a => a.endsWith('frames.mjs'))) await opts.holdFrames()
     const exitCode = opts.framesExit ?? 0
     if (exitCode === 0 && argv.some(a => a.endsWith('frames.mjs'))) {
       const board = fs.files.get(fs.key(argv[argv.indexOf('--storyboard') + 1] ?? ''))
@@ -311,6 +317,50 @@ test('分鏡卡縮圖：終端機用 Image（絕對路徑、generation），VS C
   expect(svgs.length).toBe(4)
   expect(svgs[1]?.props.source).toContain('data:image/png;base64,' + btoa('frame-2'))
   await code.unmount()
+})
+
+test('Claude 重寫分鏡表時，重算縮圖的期間不畫舊縮圖，顯示「產生縮圖中…」；算完才用新的 generation 畫', async ($, on) => {
+  const fs = fakeFs(on)
+  let release: () => void = () => {}
+  let holding = false
+  engine(on, fs, { holdFrames: () => (holding ? new Promise<void>(resolve => (release = resolve)) : Promise.resolve()) })
+  await begin($, 'terminal')
+  await writeBoth($, fs)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const thumbs = async () => (await ui.findAll({ type: 'Image' })).filter(found => String(found.props.alt).startsWith('第'))
+  const before = (await thumbs())[0]?.props.source as { generation: number }
+  expect(before.generation).toBeGreaterThan(0)
+
+  // Claude 重寫分鏡表（3 幕），frames.mjs 還在跑
+  holding = true
+  const board = { ...BOARD, scenes: (BOARD as { scenes: unknown[] }).scenes.slice(0, 3) }
+  fs.put('docs/demo/storyboard.json', JSON.stringify(board))
+  const writing = $.tool.call({ tool: 'Write', file_path: 'docs/demo/storyboard.json', content: JSON.stringify(board) })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await ui.redraw()
+  expect(await thumbs()).toEqual([])
+  expect((await ui.findAll({ type: 'Text', text: /^產生縮圖中…$/ })).length).toBe(3)
+
+  // 算完：3 張縮圖，generation 換新
+  release()
+  await writing
+  await ui.redraw()
+  const after = await thumbs()
+  expect(after.length).toBe(3)
+  expect((after[0]?.props.source as { generation: number }).generation).toBeGreaterThan(before.generation)
+
+  // Claude 用 Edit 改分鏡表也一樣
+  holding = true
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...board, scenes: board.scenes.slice(0, 2) }))
+  const editing = $.tool.call({ tool: 'Edit', file_path: 'docs/demo/storyboard.json', old_string: 'a', new_string: 'b' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await ui.redraw()
+  expect(await thumbs()).toEqual([])
+  release()
+  await editing
+  await ui.redraw()
+  expect((await thumbs()).length).toBe(2)
+  await ui.unmount()
 })
 
 test('縮圖產生失敗時不擋流程，面板註明原因', async ($, on) => {
@@ -871,6 +921,153 @@ test('操作示範：分鏡表出現前，② 腳本一樣照標語＋3–5 步�
   // 還沒有分鏡板，不需要「照腳本重排」
   await ui.redraw()
   expect(await ui.find({ type: 'Button', key: 'rebuild' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Claude 跳過 ①（指令裡已指定剪法）：面板照分鏡表的 cut 認出操作示範，給步驟編輯、不給一句一幕的重排', async ($, on) => {
+  const fs = fakeFs(on)
+  const { submitted } = engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+  // 沒有 show_options：面板的 ① 還是預設的快節奏導覽
+  await writeBoth($, fs, { ...WALK_BOARD, scenes: WALK_BOARD.scenes.slice(0, 6) }, WALK_SCRIPT)
+  await ui.redraw()
+
+  expect((await ui.find({ type: 'Text', text: /操作步驟/ }))?.text).toContain('3 步')
+  expect(await ui.find({ type: 'Text', text: /對不上/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'insert-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'rebuild' })).toBeFalsy()
+  await ui.input({ key: 'step-add', text: '按「拍照」', kind: 'submit' })
+  await ui.redraw()
+  await ui.press({ key: 'rebuild' })
+  expect(submitted.at(-1)).toContain('照剪法 cut.md 的鏡頭順序重配分鏡表，不砍成一句一幕')
+  await ui.unmount()
+})
+
+test('沿用輸出資料夾裡的分鏡表（Claude 跑 check.mjs）：面板也照分鏡表的 cut 認剪法', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs)
+  await begin($)
+  fs.put('docs/demo/script.md', WALK_SCRIPT)
+  fs.put('docs/demo/storyboard.json', JSON.stringify(WALK_BOARD))
+  await $.tool.call({ tool: 'Bash', command: 'node /x/skills/make-demo-video/scripts/check.mjs --storyboard docs/demo/storyboard.json' })
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Text', text: /操作步驟/ }))?.text).toContain('3 步')
+  expect(await ui.find({ type: 'Button', key: 'insert-0' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('使用者在 ① 改選剪法後、Claude 重寫分鏡表之前，面板不會被舊分鏡表的 cut 改回去', async ($, on) => {
+  const fs = fakeFs(on)
+  const { submitted } = engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['walkthrough', 'fast-tour'], reason: '有操作路徑' })
+  await ui.redraw()
+  await ui.press({ key: 'confirm' })
+  await writeBoth($, fs, WALK_BOARD, WALK_SCRIPT)
+  await ui.redraw()
+  await ui.press({ key: 'repick' })
+  await ui.redraw()
+  await ui.press({ key: 'cut-fast-tour' })
+  await ui.redraw()
+  await ui.press({ key: 'confirm' })
+  expect(submitted.at(-1)).toContain('① 改選：剪法 快節奏導覽（fast-tour）')
+  // Claude 先讀 cut.md（一般的工具呼叫），還沒重寫分鏡表
+  await $.tool.call({ tool: 'Bash', command: 'cat skills/make-demo-video/cuts/fast-tour/cut.md' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Text', text: /快節奏導覽（fast-tour）・/ }))?.text).toContain('快節奏導覽')
+  // Claude 先用 Edit 改了分鏡表的一句字（沒動 cut）：也不會改回去
+  await $.tool.call({ tool: 'Edit', file_path: 'docs/demo/storyboard.json', old_string: 'Tiny worlds,', new_string: 'Tiny worlds!' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Text', text: /快節奏導覽（fast-tour）・/ }))?.text).toContain('快節奏導覽')
+  // Edit 改的就是 cut：照分鏡表
+  await $.tool.call({ tool: 'Edit', file_path: 'docs/demo/storyboard.json', old_string: '"cut":"fast-tour"', new_string: '"cut":"walkthrough"' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Text', text: /操作示範（walkthrough）・/ }))?.text).toContain('操作示範')
+  await ui.unmount()
+})
+
+test('① 開著（使用者正在改選）時 Claude 寫了分鏡表：選到一半的剪法不會被換掉', async ($, on) => {
+  const fs = fakeFs(on)
+  const { submitted } = engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['fast-tour', 'walkthrough'], reason: '有網站' })
+  await ui.redraw()
+  await ui.press({ key: 'cut-fast-tour' })
+  await writeBoth($, fs, WALK_BOARD, WALK_SCRIPT)
+  await ui.redraw()
+  await ui.press({ key: 'confirm' })
+  expect(submitted.at(-1)).toContain('剪法 快節奏導覽（fast-tour）')
+  await ui.unmount()
+})
+
+test('Claude 改的是輸出資料夾以外的 storyboard.json：面板的縮圖與剪法都不動，也不重算縮圖', async ($, on) => {
+  const fs = fakeFs(on)
+  const { runs } = engine(on, fs)
+  await begin($, 'terminal')
+  await writeBoth($, fs, { ...BOARD, cut: 'fast-tour' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const count = async () => (await ui.findAll({ type: 'Image' })).filter(found => String(found.props.alt).startsWith('第')).length
+  expect(await count()).toBe(4)
+  const framesRuns = () => runs.filter(argv => argv.some(a => a.endsWith('frames.mjs'))).length
+  const before = framesRuns()
+  fs.put('examples/foo/storyboard.json', JSON.stringify(WALK_BOARD))
+  // 輸出資料夾的分鏡表也剛好被改成 walkthrough：只有 Edit 的是 docs/demo 時才該讀
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...BOARD, cut: 'walkthrough' }))
+  await $.tool.call({ tool: 'Edit', file_path: 'examples/foo/storyboard.json', old_string: '"cut":"fast-tour"', new_string: '"cut":"walkthrough"' })
+  await ui.redraw()
+  expect(framesRuns()).toBe(before)
+  expect(await count()).toBe(4)
+  expect(await ui.find({ type: 'Text', text: /操作步驟/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Claude 寫了沒有幕的分鏡表：不會一直顯示「產生縮圖中…」', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs)
+  await begin($)
+  await writeBoth($, fs)
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...BOARD, scenes: [] }))
+  await $.tool.call({ tool: 'Write', file_path: 'docs/demo/storyboard.json', content: JSON.stringify({ ...BOARD, scenes: [] }) })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /產生縮圖中/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('縮圖正在算（面板上改秒數）時 Claude 重寫分鏡表：先跑完的那一輪不會把舊縮圖畫出來', async ($, on) => {
+  const fs = fakeFs(on)
+  const waiting: (() => void)[] = []
+  let holding = false
+  engine(on, fs, { holdFrames: () => (holding ? new Promise<void>(resolve => waiting.push(resolve)) : Promise.resolve()) })
+  await begin($, 'terminal')
+  await writeBoth($, fs)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const thumbs = async () => (await ui.findAll({ type: 'Image' })).filter(found => String(found.props.alt).startsWith('第'))
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20))
+
+  // 面板上按 ＋：第一輪縮圖開始算，停在中間
+  holding = true
+  const pressing = ui.press({ key: 'longer-0' })
+  await tick()
+  expect(waiting.length).toBe(1)
+  // 這時 Claude 重寫成 3 幕
+  const board = { ...BOARD, scenes: (BOARD as { scenes: unknown[] }).scenes.slice(0, 3) }
+  fs.put('docs/demo/storyboard.json', JSON.stringify(board))
+  const writing = $.tool.call({ tool: 'Write', file_path: 'docs/demo/storyboard.json', content: JSON.stringify(board) })
+  await tick()
+  // 第一輪（舊分鏡表）跑完：還不能畫縮圖
+  waiting.shift()!()
+  await tick()
+  await ui.redraw()
+  expect(await thumbs()).toEqual([])
+  // 第二輪（新分鏡表）跑完才畫
+  await tick()
+  waiting.shift()!()
+  await Promise.all([pressing, writing])
+  await ui.redraw()
+  expect((await thumbs()).length).toBe(3)
   await ui.unmount()
 })
 

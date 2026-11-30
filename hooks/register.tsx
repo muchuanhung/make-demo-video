@@ -294,10 +294,20 @@ async function readText($: $Like, path: string): Promise<string> {
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 160)
 
 /**
+ * 分鏡表上寫的剪法：Claude 寫、改或沿用分鏡表時，面板照它認剪法。
+ * 指令裡已經指定剪法時 Claude 會跳過 ①，面板不這樣做就一直停在預設剪法（操作示範會被當成一句一幕）。
+ * 只在分鏡表真的換了剪法的時候用：使用者剛在 ① 改選、Claude 還沒重寫時，舊分鏡表不能把選擇改回去；① 開著時也不用。
+ */
+function cutOf(board: { cut?: unknown }): string | null {
+  return typeof board.cut === 'string' && cuts.some(k => k.id === board.cut) ? board.cut : null
+}
+
+/**
  * 從輸出資料夾重讀 script.md 與 storyboard.json；讀不到就保留目前內容，並把原因記在 note。
  * 分鏡表平常只讀這次開始後才改過的（上一次留下的不算數）；adopt 為真時表示 Claude 決定沿用它，不看修改時間。
+ * takeCut 為真時照分鏡表的 cut 設定剪法（見 cutOf），預設跟 adopt 一樣。
  */
-async function refresh($: $Like, adopt = false) {
+async function refresh($: $Like, adopt = false, takeCut = adopt) {
   const r = await read($, run)
   if (!r.isActive || !r.out) return
   const patch: Partial<Run> = {}
@@ -315,9 +325,11 @@ async function refresh($: $Like, adopt = false) {
   const stat = await $.fs.stat(boardPath).catch(() => null)
   if (stat && (adopt || stat.mtimeMs >= r.startedAt)) {
     try {
-      const board = JSON.parse(await readText($, boardPath)) as { scenes?: unknown; aspect?: string }
+      const board = JSON.parse(await readText($, boardPath)) as { scenes?: unknown; aspect?: string; cut?: unknown }
       patch.scenes = toRows(board)
       if (board.aspect === '9:16' || board.aspect === '16:9') patch.choice = { ...r.choice, aspect: board.aspect }
+      const cut = takeCut && !r.isPicking ? cutOf(board) : null
+      if (cut) patch.choice = { ...(patch.choice ?? r.choice), cut }
     } catch (err) {
       notes.push(`讀不到 ${boardPath}：${reason(err)}`)
     }
@@ -385,6 +397,13 @@ function styleFromArg(arg: string): string {
 /** 縮圖一次只跑一個：跑的時候又被要求，就等它跑完再補跑一次（連按幾次都合併成一次）。 */
 let framing: Promise<void> | null = null
 let framingAgain = false
+/** Claude 改分鏡表時加一：重算到一半分鏡表又換了，這一輪算出來的就是舊的，不能拿來畫。 */
+let boardVersion = 0
+/** Claude 改了分鏡表：舊縮圖先不畫（顯示「產生縮圖中…」），等下一輪重算完再畫。 */
+function staleFrames() {
+  boardVersion++
+  return { framesAt: null, isFraming: true }
+}
 function regenFrames($: $Like): Promise<void> {
   if (framing) {
     framingAgain = true
@@ -422,7 +441,11 @@ function errorLine(stderr: string): string | null {
 
 async function regenFramesOnce($: $Like) {
   const r = await read($, run)
-  if (!r.out || r.scenes.length === 0) return
+  if (!r.out || r.scenes.length === 0) {
+    await update($, run, x => ({ ...x, isFraming: false }))
+    return
+  }
+  const version = boardVersion
   const style = styleArg(r)
   await update($, run, x => ({ ...x, isFraming: true }))
   let note: string | null = null
@@ -457,6 +480,8 @@ async function regenFramesOnce($: $Like) {
     }
   }
   const now = await $.clock.now()
+  // 算到一半 Claude 又改了分鏡表：這輪是舊的，不畫；改分鏡表的那個工具呼叫會再排一輪
+  if (version !== boardVersion) return
   // 失敗原因另外存：refresh 每次重讀都會重設 note，放在 note 裡會被下一個工具呼叫清掉
   await update($, run, x => ({ ...x, isFraming: false, framesAt: ok ? now : x.framesAt, lint: lint ?? x.lint, framesNote: note }))
 }
@@ -807,11 +832,17 @@ export const register: Register = on => {
         await update($, run, x => ({ ...x, out: dirOf(w.path) ?? x.out, script: script.length ? script : x.script }))
       } else if (w.path.endsWith('storyboard.json')) {
         try {
-          const scenes = toRows(JSON.parse(w.content) as { scenes?: unknown })
+          const parsed = JSON.parse(w.content) as { scenes?: unknown; cut?: unknown }
+          const scenes = toRows(parsed)
+          const cut = cutOf(parsed)
+          // 舊縮圖對不上新的分鏡表，而且 frames.mjs 等一下會覆寫同一批檔案：先不畫，算完再用新的 generation 畫。
+          // 不這樣做時，終端機在重算期間會把縮圖畫成替代文字「第 N 幕」，要等算完才出現（#13）。
           await update($, run, x => ({
             ...x,
             out: dirOf(w.path) ?? x.out,
             scenes,
+            choice: cut && !x.isPicking ? { ...x.choice, cut } : x.choice,
+            ...staleFrames(),
             isScriptEdited: false,
             isEdited: x.renderedAt !== null,
             openInput: null,
@@ -875,9 +906,18 @@ export const register: Register = on => {
       if (!out) await update($, run, x => ({ ...x, out: dir }))
       adopted = !out || dir === resolveIn(base, out)
     }
-    await refresh($, adopted)
+    // Claude 用 Edit 改輸出資料夾的分鏡表：跟寫整份一樣，舊縮圖先不畫，等重算完（#13）；改到 cut 才照它認剪法
+    const edit = e as unknown as { file_path?: string; new_string?: string }
+    const editPath = e.tool === 'Edit' ? String(edit.file_path ?? '') : ''
+    const outNow = (await read($, run)).out
+    const editedBoard =
+      editPath.endsWith('storyboard.json') &&
+      !('deny' in ran && ran.deny) &&
+      (!outNow || dirOf(resolveIn(base, editPath)) === resolveIn(base, outNow))
+    if (editedBoard) await update($, run, x => ({ ...x, ...staleFrames() }))
+    await refresh($, adopted, adopted || (editedBoard && /"cut"/.test(String(edit.new_string ?? ''))))
     // Claude 改了分鏡表（含 Edit 工具）：重算分鏡縮圖。process.run 等待的時間不算進這個 hook 的時間預算。
-    const touchedBoard = wroteBoard || (e.tool === 'Edit' && String((e as unknown as { file_path?: string }).file_path ?? '').endsWith('storyboard.json'))
+    const touchedBoard = wroteBoard || editedBoard
     if (touchedBoard || styleChanged || (adopted && (await framesStale($)))) await regenFrames($)
     return ran
   }).catch(($, e, next) => next(e))
