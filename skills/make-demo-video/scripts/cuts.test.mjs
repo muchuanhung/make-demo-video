@@ -29,6 +29,11 @@ for (const id of ids) {
     assert.ok(Number.isInteger(meta.version) && meta.version > 0, "version 要是正整數");
     assert.ok([undefined, "generate"].includes(meta.mode), "mode 只能不寫或是 generate");
     assert.ok([undefined, true].includes(meta.fixedShots), "fixedShots 只能不寫或是 true");
+    if (meta.steps !== undefined) {
+      const { min, max } = meta.steps;
+      assert.ok(meta.fixedShots === true, "steps 只給 fixedShots 的剪法用");
+      assert.ok(Number.isInteger(min) && Number.isInteger(max) && min >= 1 && min <= max, "steps 要寫成 { min, max }，1 ≤ min ≤ max");
+    }
     if (meta.aspects !== undefined) {
       assert.ok(
         Array.isArray(meta.aspects) && meta.aspects.length > 0 && meta.aspects.every((x) => ["16:9", "9:16"].includes(x)),

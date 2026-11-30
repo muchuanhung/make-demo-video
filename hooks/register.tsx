@@ -72,6 +72,7 @@ type StyleInfo = { id: string; name: string }
  * 剪法包 cuts/<id>/meta.json 裡面板要用的欄位；defaults 是剪法建議的比例與秒數。
  * fixedShots：鏡頭順序與段數固定（操作示範固定 8 段），一句腳本可能分到好幾段，幕數不由使用者選、也不該等於句數。
  * aspects：這個剪法做得出來的比例（操作示範只做 16:9）；meta.json 沒寫時兩種都行。
+ * steps：腳本第 1 句是標語、之後一句一步操作時的步數上下限（操作示範 3–5 步）；面板照它限制增刪，標語不能刪。
  */
 type CutInfo = Thumb & {
   id: string
@@ -79,6 +80,7 @@ type CutInfo = Thumb & {
   suits: string
   mode: string
   fixedShots: boolean
+  steps: { min: number; max: number } | null
   aspects: Aspect[]
   defaults: { aspect?: Aspect; seconds?: number }
 }
@@ -232,6 +234,14 @@ async function loadStyles($: $Like) {
   styles = found
 }
 
+/** meta.json 的 steps：min、max 都是正整數且 min ≤ max 才算數，其他一律當沒寫。 */
+function toSteps(x: { min?: unknown; max?: unknown } | undefined) {
+  const { min, max } = x ?? {}
+  return Number.isInteger(min) && Number.isInteger(max) && (min as number) >= 1 && (min as number) <= (max as number)
+    ? { min: min as number, max: max as number }
+    : null
+}
+
 /** 讀 cuts/<id>/meta.json 與 thumb.png；預設剪法排第一，其餘照 id 排。 */
 async function loadCuts($: $Like) {
   const dir = `${$.plugin.root}/skills/make-demo-video/cuts`
@@ -245,6 +255,7 @@ async function loadCuts($: $Like) {
         suits?: string
         mode?: string
         fixedShots?: boolean
+        steps?: { min?: unknown; max?: unknown }
         aspects?: unknown
         defaults?: { aspect?: string; seconds?: number }
       }
@@ -256,6 +267,7 @@ async function loadCuts($: $Like) {
         suits: meta.suits ?? '',
         mode: meta.mode ?? 'shots',
         fixedShots: meta.fixedShots === true,
+        steps: toSteps(meta.steps),
         aspects: aspects.length > 0 ? aspects : ASPECTS,
         defaults: {
           aspect: isAspect(d.aspect) ? d.aspect : undefined,
@@ -894,6 +906,8 @@ export const register: Register = on => {
     // 幕數不由使用者選的剪法：生成式（不看幕數）、鏡頭段數固定（操作示範）
     const fixedShots = cuts.find(k => k.id === r.choice.cut)?.fixedShots === true
     const asksScenes = !generate && !fixedShots
+    // 標語＋操作步驟的剪法（操作示範）：腳本照步數上下限增刪，標語不能刪
+    const steps = cuts.find(k => k.id === r.choice.cut)?.steps ?? null
     const hasBoard = generate ? r.beats.length > 0 : r.scenes.length > 0
     // ④ 算過之後切換了「加配樂」：要再合成一次（招牌片一定有配樂，不看開關）
     const musicChanged = !generate && r.renderedAt !== null && r.music !== r.renderedMusic
@@ -916,6 +930,47 @@ export const register: Register = on => {
       </Text>
     )
 
+    // 標語＋操作步驟（操作示範）：分鏡表出現前放在 ②，之後放在 ③ 分鏡板上方
+    const stepCount = Math.max(0, r.script.length - 1)
+    const stepsEditor = steps ? (
+      <Box flexDirection="column" paddingLeft={3}>
+        <Text wrap="truncate">
+          <Text dimColor>標語　</Text>
+          {r.script[0] ?? ''}
+        </Text>
+        <Text dimColor>
+          操作步驟 {stepCount} 步（{steps.min}–{steps.max} 步）
+        </Text>
+        {r.script.slice(1).map((line, n) => {
+          const i = n + 1
+          return (
+            <Box flexDirection="row">
+              <Box flexGrow={1} flexShrink={1}>
+                <Text wrap="truncate">
+                  {String(i).padStart(2)}. {line}
+                </Text>
+              </Box>
+              {r.out && i > 1 ? <Button key={`step-up-${i}`} label="↑" onPress={() => editScript($, moveUp(i))} /> : <Text>   </Text>}
+              {r.out && i < r.script.length - 1 ? (
+                <Button key={`step-down-${i}`} label="↓" onPress={() => editScript($, moveDown(i))} />
+              ) : (
+                <Text>   </Text>
+              )}
+              {r.out && stepCount > steps.min ? <Button key={`step-del-${i}`} label="✕" onPress={() => editScript($, remove(i))} /> : null}
+            </Box>
+          )
+        })}
+        {r.out && stepCount < steps.max ? (
+          <Input
+            key="step-add"
+            placeholder="新增一步：動作＋網頁上看得到的字，例如 按「複製連結」"
+            submitLabel="加入"
+            onSubmit={value => (value.trim() ? editScript($, list => [...list, value]) : undefined)}
+          />
+        ) : null}
+      </Box>
+    ) : null
+
     // ② 腳本
     const scriptStep = (
       <Box flexDirection="column">
@@ -928,7 +983,8 @@ export const register: Register = on => {
               ? `照剪法 ${cutLabel(r.choice.cut)} 寫腳本中…`
               : '',
         )}
-        {(hasBoard ? [] : r.script).map((line, i) => (
+        {!hasBoard && steps ? stepsEditor : null}
+        {(hasBoard || steps ? [] : r.script).map((line, i) => (
           <Box flexDirection="row" paddingLeft={3}>
             <Box flexGrow={1} flexShrink={1}>
               <Text wrap="truncate">
@@ -946,7 +1002,7 @@ export const register: Register = on => {
             ) : null}
           </Box>
         ))}
-        {r.out && done[1] && !hasBoard ? (
+        {r.out && done[1] && !hasBoard && !steps ? (
           <Box paddingLeft={3}>
             <Input
               key="line-add"
@@ -1166,11 +1222,13 @@ export const register: Register = on => {
                 {i > 0 ? <Button key={`up-${i}`} label="↑" onPress={() => editScenes($, moveUp(i))} /> : null}
                 {i < r.scenes.length - 1 ? <Button key={`down-${i}`} label="↓" onPress={() => editScenes($, moveDown(i))} /> : null}
                 {r.scenes.length > 2 ? <Button key={`del-${i}`} label="✕" onPress={() => editScenes($, remove(i))} /> : null}
-                <Button
-                  key={`insert-${i}`}
-                  label="＋ 插一句"
-                  onPress={() => update($, run, x => ({ ...x, openInput: input?.kind === 'insert' ? null : { kind: 'insert' as const, index: i } }))}
-                />
+                {fixedShots ? null : (
+                  <Button
+                    key={`insert-${i}`}
+                    label="＋ 插一句"
+                    onPress={() => update($, run, x => ({ ...x, openInput: input?.kind === 'insert' ? null : { kind: 'insert' as const, index: i } }))}
+                  />
+                )}
                 {s.fixedText ? null : (
                   <Button
                     key={`edit-${i}`}
@@ -1364,6 +1422,19 @@ export const register: Register = on => {
             ? `${join(r.out ?? '', 'storyboard.json')}・${r.scenes.length} 幕 ${Math.round(total)} 秒${r.isFraming ? '・產生縮圖中…' : ''}`
             : '',
         )}
+        {hasBoard && steps ? stepsEditor : null}
+        {hasBoard && steps && r.isScriptEdited ? (
+          <Box paddingLeft={3}>
+            <Button
+              key="rebuild"
+              label="⟳ 照腳本重排分鏡"
+              variant="primary"
+              onPress={() =>
+                ask(`照腳本重排：script.md 已在面板上修改（標語＋${stepCount} 步操作），依目前的 script.md 照剪法 cut.md 的鏡頭順序重配分鏡表，不砍成一句一幕`)
+              }
+            />
+          </Box>
+        ) : null}
         {hasBoard && !linked && !fixedShots && r.script.length > 0 ? (
           <Box flexDirection="row" paddingLeft={3} gap={1}>
             <Text color="warning">

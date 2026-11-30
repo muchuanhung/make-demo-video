@@ -14,7 +14,7 @@ const CUTS: Record<string, object> = {
   'fast-tour': { id: 'fast-tour', name: '快節奏導覽', suits: '有網站可截圖的產品', defaults: { aspect: '16:9', seconds: 15 } },
   'pain-point': { id: 'pain-point', name: '痛點解法', suits: '先講問題再秀解法', defaults: { aspect: '9:16', seconds: 30 } },
   signature: { id: 'signature', name: '招牌片', mode: 'generate', suits: '發表會開場', defaults: { aspect: '9:16', seconds: 15 } },
-  walkthrough: { id: 'walkthrough', name: '操作示範', fixedShots: true, aspects: ['16:9'], suits: '有操作流程的網站', defaults: { aspect: '16:9', seconds: 22 } },
+  walkthrough: { id: 'walkthrough', name: '操作示範', fixedShots: true, steps: { min: 3, max: 5 }, aspects: ['16:9'], suits: '有操作流程的網站', defaults: { aspect: '16:9', seconds: 22 } },
 }
 
 /** failReads：路徑符合時讀取失敗，模擬實機上讀不到檔案。 */
@@ -777,6 +777,100 @@ test('操作示範（鏡頭段數固定）：① 不問幕數；腳本 4 句、�
   await ui.press({ key: 'sec-30' })
   await ui.press({ key: 'confirm' })
   expect(submitted.at(-1)).toBe('① 改選：剪法 操作示範（walkthrough）、比例 16:9、約 30 秒（原本 16:9、約 20 秒）；照新設定重排分鏡表')
+  await ui.unmount()
+})
+
+/** 操作示範的分鏡表：標語＋3 步操作＝4 句，鏡頭固定 8 段。 */
+const WALK_BOARD = {
+  title: 't',
+  cut: 'walkthrough',
+  aspect: '16:9',
+  beat: 0.5,
+  scenes: [
+    { shot: 'reveal', image: 's3.png', to: '夜晚檯燈' },
+    { shot: 'home', image: 's1.png', heading: 'Tiny worlds,' },
+    { shot: 'seek', image: 's1.png', to: '黏土' },
+    { shot: 'burst', images: [{ image: 'a.png' }, { image: 'b.png' }] },
+    { shot: 'click', image: 's1.png', to: '黏土' },
+    { shot: 'expand', image: 's2.png' },
+    { shot: 'focus', image: 's2.png', press: '夜晚檯燈', after: 's3.png' },
+    { shot: 'dock', heading: "sui's playground", sub: 'Tiny worlds, many styles' },
+  ],
+}
+const WALK_SCRIPT = '1. Tiny worlds, many styles\n2. 點「黏土」\n3. 看「黏土公仔工作室」\n4. 按「夜晚檯燈」\n'
+
+test('操作示範：分鏡板上可以增刪操作步驟（3–5 步、標語不能刪），改完照 cut.md 的鏡頭順序重排', async ($, on) => {
+  const fs = fakeFs(on)
+  const { submitted } = engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['walkthrough'], reason: '有操作路徑' })
+  await ui.redraw()
+  await ui.press({ key: 'confirm' })
+  await writeBoth($, fs, WALK_BOARD, WALK_SCRIPT)
+  await ui.redraw()
+
+  // 鏡頭段數固定：分鏡卡不給「插一句」（會變成一句補一幕），加步驟改在上方的操作步驟
+  expect(await ui.find({ type: 'Button', key: 'insert-0' })).toBeFalsy()
+  // 標語一行、操作 3 步；已經是下限，不能刪，也沒有「照腳本重排」
+  expect((await ui.find({ type: 'Text', text: /標語/ }))?.text).toContain('Tiny worlds, many styles')
+  expect((await ui.find({ type: 'Text', text: /操作步驟/ }))?.text).toContain('3 步')
+  expect(await ui.find({ type: 'Button', key: 'step-del-1' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'step-up-1' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'rebuild' })).toBeFalsy()
+
+  // 加兩步到上限 5 步：新增框消失、出現「照腳本重排」
+  await ui.input({ key: 'step-add', text: ' 按「拍照」 ', kind: 'submit' })
+  expect(fs.files.get('docs/demo/script.md')!.text).toBe(WALK_SCRIPT + '5. 按「拍照」\n')
+  await ui.redraw()
+  await ui.input({ key: 'step-add', text: '看「相簿」', kind: 'submit' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Input', key: 'step-add' })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /操作步驟/ }))?.text).toContain('5 步')
+
+  // 上移、刪除都只動操作步驟，標語一直在第 1 句
+  await ui.press({ key: 'step-up-2' })
+  await ui.redraw()
+  await ui.press({ key: 'step-del-5' })
+  expect(fs.files.get('docs/demo/script.md')!.text).toBe('1. Tiny worlds, many styles\n2. 看「黏土公仔工作室」\n3. 點「黏土」\n4. 按「夜晚檯燈」\n5. 按「拍照」\n')
+  await ui.redraw()
+  expect(await ui.find({ type: 'Input', key: 'step-add' })).toBeTruthy()
+
+  // 腳本句數跟段數本來就不同，不顯示「對不上」；改過就給重排，訊息要求照 cut.md 的鏡頭順序重配
+  expect(await ui.find({ type: 'Text', text: /對不上/ })).toBeFalsy()
+  await ui.press({ key: 'rebuild' })
+  expect(submitted.at(-1)).toBe(
+    '照腳本重排：script.md 已在面板上修改（標語＋4 步操作），依目前的 script.md 照剪法 cut.md 的鏡頭順序重配分鏡表，不砍成一句一幕',
+  )
+
+  // Claude 重寫分鏡表後，「照腳本重排」消失
+  await writeBoth($, fs, WALK_BOARD, fs.files.get('docs/demo/script.md')!.text)
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'rebuild' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('操作示範：分鏡表出現前，② 腳本一樣照標語＋3–5 步的限制增刪', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs)
+  await begin($)
+  const ui = await $.ui.mount(PANE)
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['walkthrough'], reason: '有操作路徑' })
+  await ui.redraw()
+  await ui.press({ key: 'confirm' })
+  fs.put('docs/demo/script.md', WALK_SCRIPT)
+  await $.tool.call({ tool: 'Write', file_path: 'docs/demo/script.md', content: WALK_SCRIPT })
+  await ui.redraw()
+
+  expect(await ui.find({ type: 'Button', key: 'line-del-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'step-del-1' })).toBeFalsy()
+  await ui.input({ key: 'step-add', text: '按「拍照」', kind: 'submit' })
+  await ui.redraw()
+  await ui.press({ key: 'step-del-1' })
+  expect(fs.files.get('docs/demo/script.md')!.text).toBe('1. Tiny worlds, many styles\n2. 看「黏土公仔工作室」\n3. 按「夜晚檯燈」\n4. 按「拍照」\n')
+  // 還沒有分鏡板，不需要「照腳本重排」
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'rebuild' })).toBeFalsy()
   await ui.unmount()
 })
 
