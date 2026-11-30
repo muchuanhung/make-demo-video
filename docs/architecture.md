@@ -264,6 +264,7 @@ node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-boa
 - **畫面上的字只能來自腳本**：鏡頭模板把 `heading` 原樣放上畫面；招牌片則由 `signature.mjs` 比對畫面上每段字和 `script.md`。新功能不要讓 Claude 有機會在畫面上自己編字。
 - **檢查寫成純函式**：`signatureProblems`、`lintShots`、`planCamera`、`page-actions.mjs` 都不需要瀏覽器，測試直接呼叫。新的檢查請照這個寫法。
 - **錯誤訊息要指到「哪一幕、哪個欄位、怎麼改」**：讀錯誤訊息的通常是 Claude，它要能照著修。
+- **金鑰不進 repo**：AI 語音、AI 配樂這類要金鑰的功能，一律從使用者的環境變數讀，誰用誰付費；repo 是公開的，金鑰被 commit 進來任何人都能拿去用。`node tools/check-secrets.mjs` 掃描整個 repo；`git config core.hooksPath .githooks` 啟用後，每次 commit 前會自動檢查，有金鑰就擋下。
 
 ## 已知限制
 
