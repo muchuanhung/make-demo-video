@@ -8,6 +8,9 @@ import QRCode from "qrcode";
 import { PNG } from "pngjs";
 import { expandShots, lintShots, findAnchor } from "./shots.mjs";
 import { planCamera, planCursor, planMarks, planPresses, cameraRuntime, handoffRect } from "./camera.mjs";
+import { attachNarration } from "./narration.mjs";
+
+const round3 = (x) => Math.round(x * 1000) / 1000;
 
 export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const STYLES_DIR = path.join(SKILL_DIR, "styles");
@@ -77,8 +80,10 @@ export async function loadStoryboard(file) {
       pageMap.set(img, existsSync(json) ? JSON.parse(await readFile(json, "utf8")) : null);
     }
   }
+  // 旁白頁的秒數要先照音檔算好，展開模板時才排得出每一幕的起點
+  const narration = await attachNarration(board, dir);
   const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null });
-  const problems = [...expanded.problems];
+  const problems = [...narration.problems, ...expanded.problems];
   const scenes = expanded.scenes;
   const images = {};
 
@@ -124,7 +129,10 @@ export async function loadStoryboard(file) {
     scenes,
     images,
     rows: expanded.rows,
-    warnings: [...lintShots(expanded), ...cameraWarnings],
+    warnings: [...narration.missing, ...lintShots(expanded), ...cameraWarnings],
+    // 每段旁白在片中第幾秒開始（render.mjs 混音用）；narrationMissing 不是空的就不能算圖
+    narration: narration.clips.map((c) => ({ file: c.file, at: round3(expanded.rows[c.row].start + c.at) })),
+    narrationMissing: narration.missing,
     width: size[0],
     height: size[1],
     portrait: size[1] > size[0],

@@ -28,6 +28,9 @@ export const SHOTS = {
   cta: { label: "號召行動", beats: 3, kind: "phone", tone: "base", fx: "rise", layout: "big", needs: ["image"] },
   outro: { label: "結尾", beats: 5, kind: "outro", tone: "accent", fx: "blur" },
   stat: { label: "數字", beats: 4, kind: "stat", tone: "invert", fx: "rise", needs: ["value"] },
+  // 口述簡報：秒數跟著旁白走（loadStoryboard 先讀音檔算好 seconds、itemsAt、subs），beats 用不到
+  "slide-title": { label: "標題頁", beats: 8, kind: "title", tone: "accent", fx: "rise", narrated: true },
+  "slide-points": { label: "條列頁", beats: 12, kind: "points", tone: "base", fx: "rise", narrated: true, needs: ["items"] },
   ...WALK_SHOTS,
 };
 const PHONE_SHOTS = new Set(["intro", "toggle", "feature", "content", "cta"]);
@@ -194,7 +197,10 @@ export function expandShots(board, { anchorsOf = () => null } = {}) {
     const top = { y: 0 };
 
     let out;
-    if (s.shot === "stat") {
+    if (def.narrated) {
+      out = [{ kind: def.kind, seconds, tone, transition: s.transition || (i === 0 ? "cut" : "fade"), ...common, items: s.items, itemsAt: s.itemsAt, subs: s.subs, wave: s.wave }];
+      for (const k of ["items", "itemsAt", "subs", "wave"]) if (out[0][k] === undefined) delete out[0][k];
+    } else if (s.shot === "stat") {
       const count = parseStat(s.value);
       if (s.value != null && !count) problems.push(`${where}：value「${s.value}」看不懂，寫成數字加前後綴，例如 1,534、6,000+、96.8%`);
       const from = Number(s.start ?? 0);
@@ -250,7 +256,7 @@ export function expandShots(board, { anchorsOf = () => null } = {}) {
     rows.push({
       start, seconds, shot: s.shot, heading: s.heading, image: s.image, layout, tone,
       endAt: lastKey ? lastKey.a ?? lastKey.y ?? null : null,
-      phone: PHONE_SHOTS.has(s.shot), linked, fullIn: textFullIn(out[0], fx, transition),
+      phone: PHONE_SHOTS.has(s.shot), linked, fullIn: textFullIn(out[0], fx, transition), narrated: def.narrated, items: s.items?.length,
       units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || []),
     });
     start = round(start + seconds);
@@ -268,6 +274,11 @@ export function lintShots({ rows, beat = 0.4 }) {
   rows.forEach((r, i) => {
     // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒）；它的檢查在 camera.mjs。
     // 只檢查 burst 有沒有落在拍點上：配樂的 drop 落在它的第一拍，不在拍點上就跟大鼓對不齊
+    // 口述簡報：一頁的長度跟著旁白走，不套快節奏的規則；只看條列不要太多
+    if (r.narrated) {
+      if (r.items > 5) say(i, `${name(i)}：條列有 ${r.items} 項，最多 5 項；拆成兩頁`);
+      return;
+    }
     if (r.walk) {
       const k = r.start / beat;
       if (r.shot === "burst" && Math.abs(k - Math.round(k)) > 1e-3) {
@@ -306,7 +317,7 @@ export function lintShots({ rows, beat = 0.4 }) {
     toneRun = prev && prev.tone && prev.tone === r.tone ? toneRun + 1 : 1;
     if (r.tone && toneRun > 3) say(i, `${name(i)}：連續 ${toneRun} 幕都是 ${r.tone} 底色，換一個 tone 讓節奏有起伏`);
   });
-  const shots = rows.filter((r) => r.shot && !r.walk);
+  const shots = rows.filter((r) => r.shot && !r.walk && !r.narrated);
   if (shots.length) {
     const avg = shots.reduce((sum, r) => sum + r.seconds, 0) / shots.length;
     if (avg > 1.8) say(null, `平均一個鏡頭 ${avg.toFixed(1)} 秒，太慢；快節奏平均 1–1.8 秒（刪字讓每幕短一點、減少拍數，或在 ① 選短一點的秒數）`);

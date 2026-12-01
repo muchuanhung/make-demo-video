@@ -231,3 +231,27 @@ test("一幕只講一件事：標題太長、或標題加小標與標籤總共�
   const outro = expand([{ shot: "outro", heading: "穿上一段屬於你的日本旅程，從東京到京都的和服體驗" }]);
   assert.doesNotMatch(lintShots(outro).map((w) => w.message).join(), /一眼讀不完/);
 });
+
+test("口述簡報：slide-title、slide-points 展開成 title、points 幕，帶著旁白算好的秒數、條列時間與字幕", () => {
+  const subs = [{ at: 0.4, end: 3, text: "本週完成三件事。" }];
+  const { scenes, rows, problems } = expand([
+    { shot: "slide-title", heading: "第 48 週進度", kicker: "產品組週報", narration: "這是第 48 週的進度。", seconds: 4.2, subs },
+    { shot: "slide-points", heading: "本週完成", kicker: "01 — 本週", items: ["首頁改版", "付款修正"], narration: "本週完成三件事。", seconds: 9.5, itemsAt: [1, 2.5], subs, wave: { at: 0.4, step: 0.05, levels: [0, 1] } },
+  ]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(scenes.map((s) => [s.kind, s.seconds]), [["title", 4.2], ["points", 9.5]]);
+  assert.deepEqual(scenes[1].items, ["首頁改版", "付款修正"]);
+  assert.deepEqual(scenes[1].itemsAt, [1, 2.5]);
+  assert.deepEqual(scenes[1].subs, subs);
+  assert.deepEqual(scenes[1].wave, { at: 0.4, step: 0.05, levels: [0, 1] }, "聲波資料原樣帶給播放器");
+  assert.equal(scenes[0].wave, undefined);
+  assert.equal(scenes[1].kicker, "01 — 本週");
+  assert.ok(rows.every((r) => r.narrated));
+  assert.deepEqual(lintShots({ rows, beat: 0.4 }), [], "旁白頁不套快節奏的規則（最長 3 秒、平均 1–1.8 秒）");
+});
+
+test("口述簡報：條列頁少了 items、多於 5 項都要說", () => {
+  assert.match(expand([{ shot: "slide-points", heading: "本週", narration: "x", seconds: 3 }]).problems.join(), /少了 items/);
+  const many = expand([{ shot: "slide-points", heading: "本週", items: ["1", "2", "3", "4", "5", "6"], narration: "x", seconds: 3 }]);
+  assert.match(lintShots(many).map((w) => w.message).join(), /6 項.*最多 5 項/);
+});

@@ -123,6 +123,48 @@ export function soundtrack({ duration, beat = 0.4, starts = [], drop = null, acc
   return out;
 }
 
+/**
+ * 口述簡報的配樂是背景：整體先降到 bed 倍（不然頁與頁之間的空檔配樂會比旁白還大聲），
+ * 旁白出現時再壓到這個音量的 gain 倍，前後各花 ramp 秒慢慢降、慢慢回來。
+ * 旁白本身乘上 voice 留餘裕：Gemini 的旁白峰值約 0.9，加上壓低的配樂會貼近滿格。
+ */
+export const DUCK = { bed: 0.5, gain: 0.2, ramp: 0.3, voice: 0.8 };
+
+/**
+ * 口述簡報的聲音：每段旁白（clips：at 秒開始、取樣、取樣率）放到它的位置，線性內插換成同一個取樣率；
+ * 有配樂時，旁白期間把配樂壓低。回傳單聲道、-1…1 的取樣。
+ */
+export function mixNarration({ duration, clips, music = null, sampleRate = SAMPLE_RATE }) {
+  const n = Math.round(duration * sampleRate);
+  const out = new Float32Array(n);
+  if (music) {
+    // 每一格配樂的音量：離最近的旁白越近越小，旁白期間是 DUCK.gain
+    const spans = clips.map((c) => [c.at, c.at + c.samples.length / c.rate]);
+    for (let i = 0; i < n; i++) {
+      const t = i / sampleRate;
+      let gain = 1;
+      for (const [a, b] of spans) {
+        const d = t < a ? a - t : t > b ? t - b : 0;
+        if (d < DUCK.ramp) gain = Math.min(gain, DUCK.gain + (1 - DUCK.gain) * (d / DUCK.ramp));
+      }
+      out[i] = (music[i] ?? 0) * DUCK.bed * gain;
+    }
+  }
+  for (const c of clips) {
+    const step = c.rate / sampleRate;
+    const first = Math.round(c.at * sampleRate);
+    const len = Math.floor((c.samples.length - 1) / step) + 1;
+    for (let k = 0; k < len && first + k < n; k++) {
+      const x = k * step;
+      const j = Math.floor(x);
+      const v = c.samples[j] + ((c.samples[j + 1] ?? c.samples[j]) - c.samples[j]) * (x - j);
+      if (first + k >= 0) out[first + k] += v * DUCK.voice;
+    }
+  }
+  for (let i = 0; i < n; i++) out[i] = Math.max(-1, Math.min(1, out[i]));
+  return out;
+}
+
 /** 單聲道取樣 → 16 位元雙聲道 WAV。 */
 export function toWav(samples, sampleRate = SAMPLE_RATE) {
   const data = Buffer.alloc(samples.length * 4);

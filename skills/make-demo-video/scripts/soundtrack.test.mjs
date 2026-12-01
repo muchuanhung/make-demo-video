@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { cues, soundtrack, toWav, musicPlan } from "./soundtrack.mjs";
+import { cues, soundtrack, toWav, musicPlan, mixNarration, DUCK } from "./soundtrack.mjs";
 
 const rms = (s, sr, from, to) => {
   let sum = 0;
@@ -84,4 +84,35 @@ test("toWav：16 位元雙聲道 WAV，檔頭寫對", () => {
   assert.equal(buf.readUInt16LE(22), 2);
   assert.equal(buf.readUInt32LE(24), 8000);
   assert.equal(buf.readInt16LE(44 + 4 * 3), 32767);
+});
+
+test("mixNarration：旁白放在它的起點、換成同樣的取樣率；沒有配樂時只有旁白", () => {
+  const sr = 1000;
+  const clip = { at: 0.5, rate: 500, samples: Float32Array.from({ length: 250 }, () => 0.5) }; // 0.5 秒
+  const out = mixNarration({ duration: 2, clips: [clip], sampleRate: sr });
+  assert.equal(out.length, 2000);
+  assert.equal(rms(out, sr, 0, 0.45), 0);
+  assert.ok(Math.abs(rms(out, sr, 0.55, 0.95) - 0.5 * DUCK.voice) < 1e-6, "0.5 秒開始、念 0.5 秒；旁白乘上 DUCK.voice 留餘裕");
+  assert.ok(DUCK.voice <= 0.8, "Gemini 的旁白峰值約 0.9，加上壓低的配樂不能貼近滿格");
+  assert.equal(rms(out, sr, 1.05, 2), 0);
+});
+
+test("mixNarration：配樂整體降到 DUCK.bed，旁白期間再壓到 DUCK.gain，前後各用 DUCK.ramp 秒慢慢降、慢慢回來", () => {
+  const sr = 1000;
+  const music = new Float32Array(4000).fill(0.4);
+  const clip = { at: 1, rate: sr, samples: new Float32Array(1000) }; // 1–2 秒，無聲的旁白只看配樂
+  const out = mixNarration({ duration: 4, clips: [clip], music, sampleRate: sr });
+  const bed = 0.4 * DUCK.bed;
+  assert.ok(Math.abs(out[100] - bed) < 1e-6, "旁白前是背景音量");
+  assert.ok(Math.abs(out[1500] - bed * DUCK.gain) < 1e-6, "旁白中壓低");
+  const mid = out[Math.round((1 - DUCK.ramp / 2) * sr)];
+  assert.ok(mid < bed && mid > bed * DUCK.gain, "旁白開始前慢慢降");
+  assert.ok(Math.abs(out[3500] - bed) < 1e-6, "旁白結束後回到背景音量");
+});
+
+test("mixNarration：疊加後不超過 ±1", () => {
+  const sr = 100;
+  const loud = { at: 0, rate: sr, samples: new Float32Array(100).fill(0.99) };
+  const out = mixNarration({ duration: 1, clips: [loud, loud], music: new Float32Array(100).fill(0.9), sampleRate: sr });
+  assert.ok(out.every((v) => Math.abs(v) <= 1));
 });

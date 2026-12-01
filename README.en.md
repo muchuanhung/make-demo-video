@@ -22,21 +22,23 @@ This showreel was made with the skill's own signature cut; its script, beat shee
 
 The video is computed from the storyboard, not recorded: change a caption and it re-renders in about 20 seconds; don't like a scene? Have Claude redo just that scene, or pick a different cut in the pane.
 
-### Three cuts
+### Four cuts
 
 A cut decides how the video is edited (script shape, shot order, pacing). Cuts live in `skills/make-demo-video/cuts/`, one folder each. In step ① Claude recommends 1–3 of them for your material, with a reason for the first.
 
-| | Fast tour `fast-tour` | Signature `signature` | Walkthrough `walkthrough` (experimental) |
-|---|---|---|---|
-| | ![Fast tour](skills/make-demo-video/cuts/fast-tour/thumb.png) | ![Signature](skills/make-demo-video/cuts/signature/thumb.png) | ![Walkthrough](skills/make-demo-video/cuts/walkthrough/thumb.png) |
-| Answers | **What** the product has | **Who** it is | **How** to use it |
-| Looks like | A tagline opener, a phone scrolling the site to the proof for each line, quick-cut cards; counting numbers and question cuts when the material has them | One concept from start to finish, every frame morphing out of the previous one with no hard cuts; music, motion blur, and a last frame that loops back to the first | The web page fills the frame and one camera follows the cursor: result first, find it, click, zoom into the detail, end on the URL; a single hard cut on the music's downbeat |
-| Good for | Products and portfolios with a site to screenshot; README GIFs | Launches, talk openers, brand reels for social | Sites or tools with a clear flow (search, switch, one-click copy) |
-| Material | A website (full-page mobile screenshots) | Product name, tagline, questions users ask; screenshots optional | A website (desktop, one screenshot per step of the flow) |
-| Defaults | 16:9, 15 s, 0.4 s per beat | 9:16, 15 s, 0.5 s per beat | 16:9 only, 22 s, 0.5 s per beat |
-| How it's built | Combines fixed shot templates | Generative: pick a concept in the pane, and Claude writes a fresh `reel.html` each time | Combines fixed shot templates |
+| | Fast tour `fast-tour` | Signature `signature` | Walkthrough `walkthrough` (experimental) | Narrated slides `narrated-slides` |
+|---|---|---|---|---|
+| | ![Fast tour](skills/make-demo-video/cuts/fast-tour/thumb.png) | ![Signature](skills/make-demo-video/cuts/signature/thumb.png) | ![Walkthrough](skills/make-demo-video/cuts/walkthrough/thumb.png) | ![Narrated slides](skills/make-demo-video/cuts/narrated-slides/thumb.png) |
+| Answers | **What** the product has | **Who** it is | **How** to use it | **What got done** this week |
+| Looks like | A tagline opener, a phone scrolling the site to the proof for each line, quick-cut cards; counting numbers and question cuts when the material has them | One concept from start to finish, every frame morphing out of the previous one with no hard cuts; music, motion blur, and a last frame that loops back to the first | The web page fills the frame and one camera follows the cursor: result first, find it, click, zoom into the detail, end on the URL; a single hard cut on the music's downbeat | Slides with an AI voice-over: a title slide and bullet slides; each bullet appears when the narration reaches it, with captions along the bottom and a waveform that follows the voice |
+| Good for | Products and portfolios with a site to screenshot; README GIFs | Launches, talk openers, brand reels for social | Sites or tools with a clear flow (search, switch, one-click copy) | Weekly updates, project status, feature explainers for people who can't attend live |
+| Material | A website (full-page mobile screenshots) | Product name, tagline, questions users ask; screenshots optional | A website (desktop, one screenshot per step of the flow) | The points you want to cover (typed bullets) and your own `GEMINI_API_KEY` |
+| Defaults | 16:9, 15 s, 0.4 s per beat | 9:16, 15 s, 0.5 s per beat | 16:9 only, 22 s, 0.5 s per beat | 16:9 only; length follows the narration |
+| How it's built | Combines fixed shot templates | Generative: pick a concept in the pane, and Claude writes a fresh `reel.html` each time | Combines fixed shot templates | Combines fixed shot templates; the voice-over is synthesized with Gemini |
 
-Fast tour and walkthrough only combine fixed shot templates, so the same storyboard always renders the same video.
+Fast tour, walkthrough and narrated slides only combine fixed shot templates, so the same storyboard always renders the same video.
+
+Narrated slides use **your own Gemini API key** (the `GEMINI_API_KEY` environment variable; the key's account pays). Before synthesizing, Claude tells you how many passages and roughly how much it costs, and only calls the API after you agree. Synthesized passages are kept in the output folder's `narration/`, so editing one slide only re-synthesizes that slide, and re-rendering costs nothing. The narration text is sent to Google; with a free-tier key, what you send may be used to improve Google's products. Bullet and caption timing is estimated from character counts for now; recorded input, voice cloning and a local voice come later (#11).
 
 Walkthrough is experimental and frozen for now: it only renders 16:9, and the pane doesn't offer 9:16. It always has 8 segments, and the pane can't add or remove script lines yet; to show one more step (up to 5), add a line to `script.md` and ask Claude in the chat to re-plan from the script.
 

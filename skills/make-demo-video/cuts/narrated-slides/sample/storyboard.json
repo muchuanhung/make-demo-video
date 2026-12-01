@@ -1,0 +1,48 @@
+{
+  "title": "口述簡報範例",
+  "cut": "narrated-slides",
+  "aspect": "16:9",
+  "beat": 0.5,
+  "footer": "示範簡報・內容為虛構",
+  "badge": "AI 旁白",
+  "scenes": [
+    {
+      "shot": "slide-title",
+      "kicker": "產品組週報",
+      "heading": "第 48 週進度",
+      "narration": "大家好，這是產品組第 48 週的進度報告，一共三件事。",
+      "sub": "一共三件事"
+    },
+    {
+      "shot": "slide-points",
+      "kicker": "01 — 本週完成",
+      "heading": "本週完成三件事",
+      "items": [
+        "首頁改版上線",
+        "付款流程修正",
+        "iOS 版的推播通知"
+      ],
+      "narration": "本週完成三件事：首頁改版上線、付款流程修正，還有 iOS 版的推播通知。"
+    },
+    {
+      "shot": "slide-points",
+      "kicker": "02 — 成效",
+      "heading": "載入時間降到一點二秒",
+      "items": [
+        "小美和 David 一起處理",
+        "從四秒降到一點二秒"
+      ],
+      "narration": "小美和 David 一起把 Dashboard 的載入時間，從四秒降到一點二秒。"
+    },
+    {
+      "shot": "slide-points",
+      "kicker": "03 — 下週",
+      "heading": "下週計畫",
+      "items": [
+        "串接 Stripe 和 LINE Pay",
+        "週五前交付測試版"
+      ],
+      "narration": "下週開始串接 Stripe 和 LINE Pay，預計週五前交付測試版。以上，謝謝大家。"
+    }
+  ]
+}

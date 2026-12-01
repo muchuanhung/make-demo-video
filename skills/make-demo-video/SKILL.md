@@ -131,6 +131,8 @@ node <skill>/scripts/capture.mjs <網址> --out <out> --full --shots 1 --name st
 - `<out>/script.md` 已經存在。
 - 使用者在指令裡給了一個腳本檔（一句一行、或有編號的條列），或說「用這份腳本」。
 
+**口述簡報**（`narrated-slides`）的 `script.md` 是一行一頁、那一行就是這一頁要念的旁白，照它 `cut.md` 的「腳本」寫；句數就是頁數，不看 20 字的上限。
+
 沿用時，把內容原樣寫進 `<out>/script.md`（已經在那裡就不用動）。素材仍然要讀，用來截圖、找畫面，但不改腳本的字；有句子超過 20 字或寫了素材裡讀不到的事，在進度行後面提醒使用者，由他決定要不要改。
 
 **沒有備好腳本時**，照 ① 選的剪法 `cut.md` 的「腳本」一節寫。不論哪個剪法都要守的原則：
@@ -150,6 +152,8 @@ node <skill>/scripts/capture.mjs <網址> --out <out> --full --shots 1 --name st
 沿用時改成 `② 腳本｜docs/demo/script.md，6 句 → 沿用你備好的腳本，一字不改`。
 
 ### ③ 排分鏡
+
+**① 選的是口述簡報時**（`narrated-slides`），分鏡表寫好後要先合成旁白才能算圖，照它 `cut.md` 的「旁白」走：先跑 `narrate.mjs --dry-run` 估費用，**用 AskUserQuestion 問過使用者才真的合成**（旁白文字會送到 Google、費用由使用者的金鑰付）；沒有 `GEMINI_API_KEY` 時把申請方式轉告使用者，停在這裡。旁白還沒合成時 `check.mjs`、`frames.mjs` 照字數估長度，只有 `render.mjs` 會擋下來。
 
 **① 選的是生成式剪法時**（`meta.json` 有 `"mode": "generate"`），③ ④ 改照該包 `cut.md` 的「概念」「逐拍」「做法」「檢查與修改」走：不寫 `storyboard.json`、不跑 `frames.mjs` 與 `render.mjs`，改寫 `<out>/beats.md` 與 `<out>/reel.html`，用 `signature.mjs` 檢查與算圖。
 
@@ -226,9 +230,9 @@ node <skill>/scripts/check.mjs --storyboard <out>/storyboard.json
 node <skill>/scripts/render.mjs --storyboard <out>/storyboard.json --style <風格 id 或 style.json 的路徑> --out <out>
 ```
 
-預設每秒 30 格、沒有聲音。使用者要配樂或要更順的動態時加這兩個參數（只影響 MP4，GIF 本來就沒有聲音）：
+預設每秒 30 格、沒有聲音；口述簡報有旁白時一定有音軌。使用者要配樂或要更順的動態時加這兩個參數（只影響 MP4，GIF 本來就沒有聲音）：
 
-- `--music`：照節拍與每一句的起點合成配樂，每拍一個大鼓、換句時一記重拍、最後一句前四拍一段上升音；同一份分鏡表每次算出一樣的聲音。有 `burst`（操作示範的重拍）時，上升音改接到 burst 的第一拍（drop：前兩拍抽掉大鼓、落下更重的一記加低音），burst 裡每一張截圖的硬切各一記重拍。
+- `--music`：照節拍與每一句的起點合成配樂，每拍一個大鼓、換句時一記重拍、最後一句前四拍一段上升音；同一份分鏡表每次算出一樣的聲音。有 `burst`（操作示範的重拍）時，上升音改接到 burst 的第一拍（drop：前兩拍抽掉大鼓、落下更重的一記加低音），burst 裡每一張截圖的硬切各一記重拍。口述簡報的配樂整體降到一半當背景，旁白期間再自動壓低。
 - `--motion-blur 6`：每格拍 6 張再平均，快速移動會拖出模糊；子格不跨過換幕，硬切不會疊影。算圖時間約變成 3–4 倍。
 
 GIF 預設橫式 640 寬、直式 360 寬、每秒 12 格；超過 5 MB 時 render.mjs 會提醒，照它給的參數重跑就好。完成後會印出 MP4、GIF、結果頁的路徑，並用系統預設的程式自動打開結果頁（macOS 用 open、Windows 用 explorer、Linux 用 xdg-open；打不開時只印提醒，不影響算圖）。算圖成功就直接回報，不要再抽格、截圖或讀影片檢查（render.mjs 已經驗過分鏡表，使用者正在看結果頁）。最後的回覆保持短，前三步已經講過的不要重複：
@@ -282,6 +286,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 | `fast-tour` | 快節奏導覽 | 有網站可截圖的產品、作品集；README 的 12–20 秒動圖 |
 | `walkthrough` | 操作示範 | 有操作流程的網站或工具（搜尋、切換、一鍵複製）；示範「怎麼用」的 20–25 秒影片，16:9 |
 | `signature` | 招牌片（生成式） | 發表會、演講開場、社群上的品牌招牌片；不需要常常改版的一支片 |
+| `narrated-slides` | 口述簡報 | 週報、專案進度、功能說明這類「一個人講幾件事」的 1–3 分鐘影片，16:9；配 AI 旁白，要使用者自己的 `GEMINI_API_KEY` |
 
 一般剪法只能組合現有的鏡頭模板，不寫新的動畫程式；同一份分鏡表永遠算出同一支片。
 
@@ -289,7 +294,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 
 ## 內建風格
 
-① 不提供內建風格，外觀一律從素材取色。內建風格只在使用者在對話裡指名要用時才用（例如「換成霓虹」），或做多種風格的合輯（`reel.mjs`）時用：
+① 不提供內建風格，外觀一律從素材取色。內建風格只在使用者在對話裡指名要用時才用（例如「換成霓虹」），或做多種風格的合輯（`reel.mjs`）時用。例外是口述簡報：素材多半只是打字的條列、沒有顏色可取，使用者沒給品牌色時，`style.json` 直接複製 `styles/broadcast.json`（見它的 `cut.md`「外觀」）：
 
 | id | 名稱 | 適合 |
 |---|---|---|
@@ -298,6 +303,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 | `terminal` | 終端機 | 黑底綠字、掃描線、逐字跳出。開發工具、CLI、技術分享 |
 | `neon` | 霓虹 | 深紫夜色、發光洋紅、側滑轉場。活動、遊戲、舞台感開場 |
 | `blueprint` | 藍圖 | 工程藍底、白色格線。架構、流程、系統類主題 |
+| `broadcast` | 播報藍 | 標題頁滿版亮藍、內容頁米白底、重點字亮藍、靠左。口述簡報沒有品牌色時的預設 |
 
 ## 分鏡表格式
 
@@ -340,6 +346,8 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 
 - 低階幕別都可以加 `caption`（字幕）、`step`（上方標籤）、`tone`、`transition`（`cut`、`fade`、`slide`、`blur`、`wipe`、`push`、`zoom`、`flash`、`iris`）。
 - `focus`、`clicks` 的 `at` 是這一幕的進度（0–1），`x`、`y` 是圖片上的位置比例。
+
+**口述簡報的鏡頭模板**（`slide-title`、`slide-points`）展開成 `title`、`points` 幕，多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）。秒數、條列出現時間（`itemsAt`）、底部字幕（`subs`）、聲波（`wave`）都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；條列在旁白念到那幾個字時出現，所以 `heading`、`items` 要從旁白裡摘詞。這兩個鏡頭不套快節奏的規則，只檢查一頁最多 5 項條列。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。
 
 **操作示範的鏡頭模板**（`reveal`、`home`、`seek`、`burst`、`click`、`expand`、`focus`、`dock`）在 `scripts/walkthrough.mjs`，各自展開成下面的 `page` 幕；怎麼排、各寫哪些欄位看操作示範剪法的 `cut.md`。這些鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒），檢查是 `page` 幕自己的（運鏡、點擊、螢光筆、按按鈕）。
 
