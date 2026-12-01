@@ -9,7 +9,8 @@ import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
 import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile } from "./lib.mjs";
 import { resultPage, loadCredit } from "./result-page.mjs";
-import { soundtrack, toWav, musicPlan, SAMPLE_RATE } from "./soundtrack.mjs";
+import { soundtrack, toWav, musicPlan, mixNarration, SAMPLE_RATE } from "./soundtrack.mjs";
+import { readWav } from "./tts.mjs";
 
 const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open", "music"]);
 if (!args.storyboard || !args.style) {
@@ -40,6 +41,9 @@ function run(cmd, cmdArgs) {
 
 async function main() {
   const [board, style] = await Promise.all([loadStoryboard(args.storyboard), loadStyle(args.style)]);
+  if (board.narrationMissing?.length) {
+    throw new Error("旁白還沒合成完，不能算圖：\n- " + board.narrationMissing.map((m) => m.message).join("\n- "));
+  }
   const warn = formatWarnings(board.warnings);
   if (warn) console.log(warn);
   await mkdir(outDir, { recursive: true });
@@ -54,10 +58,15 @@ async function main() {
     await page.goto("file://" + playerFile);
     await page.evaluate(() => window.ready);
 
-    // 配樂照節拍與每一句的起點合成，先寫成暫存的 WAV 再跟畫面一起交給 ffmpeg
-    const wav = args.music ? path.join(outDir, `${name}.music.wav`) : null;
+    // 配樂與旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg
+    const narrated = board.narration?.length > 0;
+    const wav = args.music || narrated ? path.join(outDir, `${name}.music.wav`) : null;
     if (wav) {
-      const samples = soundtrack(musicPlan(board));
+      let samples = args.music ? soundtrack(musicPlan(board)) : null;
+      if (narrated) {
+        const clips = await Promise.all(board.narration.map(async (c) => ({ at: c.at, ...readWav(await readFile(c.file)) })));
+        samples = mixNarration({ duration: board.duration, clips, music: samples });
+      }
       await writeFile(wav, toWav(samples, SAMPLE_RATE));
     }
     const ffmpeg = spawn(ffmpegPath, [

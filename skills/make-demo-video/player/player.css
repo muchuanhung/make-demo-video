@@ -85,6 +85,35 @@ mark { background: var(--accent); color: var(--accent-text); padding: 0 0.2em; b
 .caption span { display: inline-block; padding: 0.3rem 1rem; border-radius: 0.5rem; }
 body[data-caption="bar"] .caption span { background: var(--text); color: var(--bg); }
 body[data-caption="highlight"] .caption span { background: var(--accent); color: var(--accent-text); }
+/* 旁白聲波：安靜時縮成小點（scaleY 0.08），講話時長成高低不同的長條 */
+.wave { position: absolute; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+.wave i { flex: none; height: 100%; background: var(--accent-ink); opacity: 0.75; transform-origin: center; }
+.wave-big { left: 4rem; right: 4rem; bottom: 7.2rem; height: 5rem; }
+.wave-big i { width: 0.42rem; border-radius: 0.21rem; }
+.wave-small { top: 2.8rem; right: 4rem; width: 7rem; height: 2.2rem; }
+.wave-small i { width: 0.26rem; border-radius: 0.13rem; }
+.wave-mini { position: static; width: 2.6rem; height: 1.3rem; }
+.wave-mini i { width: 0.2rem; border-radius: 0.1rem; opacity: 1; }
+
+/* 口述簡報的頁：小標釘在左上、字靠左；頁尾、分頁進度、標章貼著四個角，字幕在最下面 */
+.scene.is-slide { padding: 6.5rem 4rem 10rem; justify-content: center; }
+.scene.is-slide .kicker { position: absolute; top: 2.9rem; left: 4rem; color: var(--text); opacity: 0.85; letter-spacing: 0.12em; }
+.scene.is-slide .kicker::before { content: none; }
+.scene.is-slide.is-title { justify-content: flex-start; padding-top: 8.2rem; }
+.scene.is-slide.is-title h1 { font-size: 7.2rem; line-height: 1.05; }
+.scene.is-slide .sub { display: flex; align-items: center; gap: 1.3rem; margin-top: 0.6rem; font-size: 2.1rem; font-weight: 500; letter-spacing: 0.06em; color: var(--text); }
+.scene.is-slide .sub::before { content: ""; flex: none; width: 4rem; height: 2px; background: currentColor; }
+.scene.is-slide h2 { font-size: 3.4rem; font-weight: 900; text-align: left; align-self: flex-start; }
+.scene.is-slide .points { align-self: flex-start; max-width: 46rem; }
+.slide-foot { position: absolute; left: 4rem; bottom: 4.6rem; font-size: 1rem; font-weight: 600; letter-spacing: 0.1em; color: var(--text); opacity: 0.8; }
+.slide-pages { position: absolute; right: 4rem; bottom: 4.9rem; display: flex; gap: 0.55rem; }
+.slide-pages i { display: block; width: 3.4rem; height: 0.26rem; border-radius: 0.13rem; background: color-mix(in srgb, var(--text) 18%, transparent); overflow: hidden; }
+.slide-pages b { display: block; height: 100%; width: 0; background: var(--accent-ink); }
+.slide-badge { position: absolute; top: 2.3rem; right: 4rem; display: flex; align-items: center; gap: 0.8rem; padding: 0.55rem 1.3rem; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--text) 30%, transparent); background: color-mix(in srgb, var(--surface) 12%, transparent); font-size: 1.05rem; font-weight: 700; letter-spacing: 0.12em; color: var(--text); }
+.scene.is-slide .caption.subs { bottom: 1.3rem; }
+/* 旁白字幕一律是深色底白字：壓在米白頁或滿版重點色頁上都看得清楚（不跟著 tone 換色） */
+.caption.subs { font-size: 1.2rem; font-weight: 600; }
+.caption.subs span { background: rgb(18 20 26 / 0.82); color: #fff; max-width: 46rem; }
 
 .progress { position: absolute; left: 0; bottom: 0; height: 0.3rem; background: var(--accent); }
 

@@ -106,6 +106,31 @@ flowchart TD
 - **動態模糊**：`--motion-blur N` 讓每格拍 N 張再用 ffmpeg 的 `tmix` 平均，但子格不跨過換幕，硬切才不會疊影。
 - **配樂**：`soundtrack.mjs` 不用音檔，照節拍和每句的起點用程式合成，雜訊用固定種子，同一份分鏡表每次算出一樣的聲音。
 
+### 口述簡報（narrated-slides）
+
+口述簡報也走鏡頭模板這條管線，差別是**每一頁的長度跟著旁白走**。旁白先合成成音檔，`loadStoryboard` 讀音檔長度算出秒數，再展開模板。
+
+```mermaid
+flowchart TD
+  sb[storyboard.json<br/>slide-title、slide-points＋narration] --> narrate
+  subgraph narrate[narrate.mjs]
+    dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{Claude 用 AskUserQuestion<br/>問過使用者}
+    ask -- 同意 --> tts[tts.mjs synthesize<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證]
+  end
+  tts --> files[narration/雜湊.wav<br/>narration/index.json 記聲音]
+  files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現、字幕照字數比例切]
+  sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points 幕]
+  load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點、配樂壓低]
+```
+
+重點：
+
+- **音檔用「供應商、模型、聲音、語氣、文字」的雜湊命名**：改一頁的字只有那一頁對不到音檔，重新合成也只合成那一頁；重新算圖不呼叫 API。
+- **還沒合成也能看縮圖**：對不到音檔的頁先照字數估長度（每秒 6 字），`check.mjs`、`frames.mjs` 照樣能跑，只給提醒；`render.mjs` 才擋下。
+- **聲波**：`waveLevels` 從旁白音檔算出每 0.05 秒一格的音量（0–1），放進分鏡表；播放器照時間取值畫長條，不在瀏覽器裡分析聲音。
+- **整段合成沒有句界**：條列與字幕的時間照字數比例估（`planSlide`）。精確的逐字時間要等語音轉文字（#11 之後的 PR）。
+- **金鑰**：只從 `GEMINI_API_KEY` 讀，只放在請求標頭；費用由金鑰的帳號付。
+
 ### 生成式剪法（signature）
 
 招牌片沒有鏡頭模板。Claude 從 `cuts/signature/kit.html` 複製骨架，每次從零寫一份 `reel.html`，只改 `SIGNATURE`、元素和 `seek` 三段。不同的片子概念不同，但定稿後的 `reel.html` 重算永遠是同一支片。
@@ -208,6 +233,7 @@ sequenceDiagram
 | `frames/scene-N.jpg`、`frames/lint.json` | `frames.mjs` | 面板 |
 | `reel.html`、`beats.md` | Claude（招牌片） | `signature.mjs` |
 | `beats/beats.json`、`beats-sheet.png` | `signature.mjs beats` | 面板、Claude |
+| `narration/<雜湊>.wav`、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
 | `demo.player.html` | `render.mjs` | 瀏覽器預覽，會循環播放 |
 | `demo.mp4`、`demo.gif`、`demo.html` | `render.mjs` / `signature.mjs render` | 使用者 |
 
@@ -223,7 +249,7 @@ sequenceDiagram
 3. 寫 `cut.md` 給 Claude 讀，至少要有「## 腳本」「## 鏡頭順序」「## 拍數」三節；生成式剪法則是「## 腳本」「## 概念」「## 逐拍」「## 檢查與修改」。
 4. 生成式剪法（`"mode": "generate"`）的 `shots` 留空陣列，另外附一份 `kit.html` 骨架。
 5. 做一張 `thumb.png`（320×180）：用 `sample/storyboard.json` 跑 `frames.mjs`，挑最能代表這種剪法的一格。
-6. 在 `SKILL.md` 的剪法表加一列，README 的「三種剪法」表也一起更新。
+6. 在 `SKILL.md` 的剪法表加一列，README 的剪法表也一起更新。
 
 面板會自己掃 `cuts/` 底下的資料夾，不用改面板。`cuts.test.mjs` 會檢查上面這些欄位和段落。
 

@@ -290,14 +290,16 @@
       anims.push({ kind: "page", img, keys: scene.cam || [], cursor, ring, path: scene.cursor || [], clickAt: scene.clickAt || [], marks, swaps });
     } else if (kind === "points") {
       node.classList.add("stack");
+      if (scene.kicker) node.append(enter(el("div", "kicker", scene.kicker), 0.05));
       if (scene.heading) node.append(enter(rich(el("h2"), scene.heading), 0.2));
       const list = el("div", "points");
       const items = scene.items || [];
-      const k = fit(items.map((_, i) => 0.8 + i * 0.7));
+      // itemsAt：旁白念到這一項的時間（scripts/narration.mjs 算）；沒有就照固定間隔
+      const k = scene.itemsAt ? 1 : fit(items.map((_, i) => 0.8 + i * 0.7));
       items.forEach((text, i) => {
         const item = el("div", "point");
         item.append(el("b", "", String(i + 1)), rich(el("span"), text));
-        list.append(enter(item, (0.8 + i * 0.7) * k));
+        list.append(enter(item, scene.itemsAt?.[i] ?? (0.8 + i * 0.7) * k));
       });
       node.append(list);
     } else {
@@ -308,6 +310,41 @@
       const cap = el("div", "caption");
       cap.append(rich(el("span"), scene.caption));
       node.append(enter(cap, 0.25));
+    }
+    // 旁白聲波：一排長條，最右邊是現在、往左是剛才；音量是 scripts/narration.mjs 先從音檔算好的。
+    const wave = (cls, count) => {
+      const box = el("div", "wave " + cls);
+      const bars = Array.from({ length: count }, () => box.appendChild(el("i")));
+      anims.push({ kind: "wave", bars, wave: scene.wave });
+      return box;
+    };
+    const hasWave = scene.wave?.levels?.length > 0;
+    // 口述簡報的頁：左下頁尾、右下分頁進度（一頁一段）、右上選填的標章（小聲波＋字）；都寫在分鏡表最上層
+    if (String(scene.shot || "").startsWith("slide-")) {
+      node.classList.add("is-slide");
+      if (D.footer) node.append(el("div", "slide-foot", D.footer));
+      const pages = D.scenes.filter((x) => String(x.shot || "").startsWith("slide-"));
+      const segs = el("div", "slide-pages");
+      const fills = pages.map(() => segs.appendChild(el("i")).appendChild(el("b")));
+      node.append(segs);
+      anims.push({ kind: "pages", fills, page: pages.indexOf(scene) });
+      if (D.badge) {
+        const pill = el("div", "slide-badge");
+        if (hasWave) pill.append(wave("wave-mini", 9));
+        pill.append(el("span", "", D.badge));
+        node.append(pill);
+      }
+    }
+    // 標題頁：大標題下方一整排；條列頁沒有標章時放右上角一小排
+    if (hasWave && kind === "title") node.append(wave("wave-big", 56));
+    else if (hasWave && !D.badge) node.append(wave("wave-small", 14));
+    // 旁白字幕：照時間換句。一開始放進全部的字，載字型時才會把每一句用到的字都載好
+    if (scene.subs?.length) {
+      const cap = el("div", "caption subs");
+      const span = el("span", "", scene.subs.map((x) => x.text).join(""));
+      cap.append(span);
+      node.append(cap);
+      anims.push({ kind: "subs", n: cap, span, subs: scene.subs });
     }
     stage.append(node);
     // zoom、blur 轉場先讓前一幕走：新一幕的動畫晚一點開始（跟 shots.mjs 的 TIMING.animDelay 一致）。
@@ -514,6 +551,21 @@
       else if (a.kind === "tag") applyTag(a, lt);
       else if (a.kind === "count") applyCount(a, lt);
       else if (a.kind === "rule") a.n.style.scale = `${ease(clamp((lt - a.at) / a.dur))} 1`;
+      else if (a.kind === "pages") {
+        a.fills.forEach((f, k) => (f.style.width = `${k < a.page ? 100 : k === a.page ? clamp(lt / s.dur) * 100 : 0}%`));
+      } else if (a.kind === "wave") {
+        const { at, step, levels } = a.wave;
+        const n = a.bars.length;
+        a.bars.forEach((bar, k) => {
+          const i = Math.floor((lt - at) / step) - (n - 1 - k);
+          const v = i >= 0 && i < levels.length ? levels[i] : 0;
+          bar.style.transform = `scaleY(${Math.max(0.08, v)})`;
+        });
+      } else if (a.kind === "subs") {
+        const cur = a.subs.find((x) => lt >= x.at && lt < x.end);
+        a.n.style.opacity = cur ? 1 : 0;
+        if (cur && a.span.textContent !== cur.text) a.span.textContent = cur.text;
+      }
     }
     if (s.halo) {
       s.halo.style.transform = `translate(${Math.sin(t * 0.7) * 1.2}rem, ${Math.cos(t * 0.6) * 1}rem) scale(${1 + Math.sin(t * 1.4) * 0.05})`;
