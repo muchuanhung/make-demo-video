@@ -15,7 +15,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Aspect, BeatRow, Choice, LintNote, Run, SceneRow } from '../types'
+import type { Aspect, BeatRow, Choice, LintNote, Run, SceneRow, SlideField } from '../types'
 
 const PLUGIN = 'make-demo-video'
 const PANE = 'make-demo-video'
@@ -163,7 +163,7 @@ function parseScript(text: string): string[] {
 }
 
 /** 鏡頭模板的中文名稱與預設拍數（跟 skills/make-demo-video/scripts/shots.mjs 的 SHOTS 一致）。 */
-const SHOTS: Record<string, { label: string; beats?: number }> = {
+const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[] }> = {
   hook: { label: '開場標語', beats: 3 },
   intro: { label: '介紹', beats: 5 },
   card: { label: '作品卡', beats: 3 },
@@ -182,9 +182,9 @@ const SHOTS: Record<string, { label: string; beats?: number }> = {
   expand: { label: '展開', beats: 5 },
   focus: { label: '細節', beats: 6 },
   dock: { label: '收尾', beats: 12 },
-  // 口述簡報：長度跟著旁白走，沒有拍數
-  'slide-title': { label: '標題頁' },
-  'slide-points': { label: '條列頁' },
+  // 口述簡報：長度跟著旁白走，沒有拍數；edits 是畫面上有、面板能分開改的字
+  'slide-title': { label: '標題頁', edits: ['kicker', 'heading'] },
+  'slide-points': { label: '條列頁', edits: ['kicker', 'heading', 'items'] },
 }
 /** 口述簡報的旁白頁：跟 narration.mjs、player.js 同一條規則（shot 是 slide- 開頭） */
 const isNarrated = (shot: string) => shot.startsWith('slide-')
@@ -212,7 +212,18 @@ function toRows(board: { scenes?: unknown; beat?: unknown }): SceneRow[] {
       label: text || targets || shots,
       beats,
       ...(text ? {} : { fixedText: true }),
-      ...(narrated ? { narrated: true } : {}),
+      ...(narrated
+        ? {
+            narrated: true,
+            slide: {
+              fields: SHOTS[shot]?.edits ?? [],
+              kicker: String(s.kicker ?? ''),
+              heading: String(s.heading ?? ''),
+              ...(Array.isArray(s.items) ? { items: s.items.map(String) } : {}),
+              narration: String(s.narration ?? ''),
+            },
+          }
+        : {}),
     }
   })
 }
@@ -682,6 +693,37 @@ async function editLine($: $Like, i: number, text: string) {
   if (await serial(() => editLineNow($, i, text))) await regenFrames($)
 }
 
+const SLIDE_LABELS: Record<SlideField, string> = { kicker: '小標', heading: '標題', items: '條列' }
+// 不用「／」：條列常有「iOS／Android」這種字
+const ITEM_SEP = '｜'
+
+/** 改口述簡報一頁畫面上的字，只寫分鏡表：script.md 與 narration 是旁白，改了要重新合成。 */
+async function editSlideNow($: $Like, i: number, field: SlideField, value: string, narration: string): Promise<boolean | undefined> {
+  const next = field === 'items' ? value.split(ITEM_SEP).map(x => x.trim()).filter(Boolean) : value.trim()
+  if (!next.length && field !== 'kicker') return
+  const r = await read($, run)
+  if (!r.out) return
+  const boardPath = join(r.out, 'storyboard.json')
+  const board = JSON.parse(await readText($, boardPath)) as { scenes: Record<string, unknown>[] }
+  const scene = board.scenes[i]
+  // 輸入框開著時 Claude 可能重排了分鏡表，這一幕已經不是同一頁
+  const shot = typeof scene?.shot === 'string' ? scene.shot : ''
+  if (!scene || scene.narration !== narration || !SHOTS[shot]?.edits?.includes(field)) {
+    await update($, run, x => ({ ...x, openInput: null }))
+    return
+  }
+  if (next.length) scene[field] = next
+  else delete scene[field]
+  await $.fs.write(boardPath, JSON.stringify(board, null, 2) + '\n')
+  await update($, run, x => ({ ...x, isEdited: true, openInput: null }))
+  await refresh($)
+  return true
+}
+
+async function editSlide($: $Like, i: number, field: SlideField, value: string, narration: string) {
+  if (await serial(() => editSlideNow($, i, field, value, narration))) await regenFrames($)
+}
+
 /** 改腳本（上移、刪除、新增一句），寫回 script.md；分鏡表要等使用者按「照腳本重排分鏡」才改。 */
 function editScript($: $Like, op: (list: string[]) => string[]) {
   return serial(() => editScriptNow($, op))
@@ -1059,7 +1101,7 @@ export const register: Register = on => {
           1,
           '腳本',
           done[1]
-            ? `${join(r.out ?? '', 'script.md')}・${r.script.length} 句${hasBoard ? '（在下方分鏡板編輯）' : ''}`
+            ? `${join(r.out ?? '', 'script.md')}・${r.script.length} 句${hasBoard ? (r.scenes.some(s => s.narrated) ? '（在下方分鏡板調順序、刪除；改旁白請跟 Claude 說）' : '（在下方分鏡板編輯）') : ''}`
             : current === 1
               ? `照剪法 ${cutLabel(r.choice.cut)} 寫腳本中…`
               : '',
@@ -1270,7 +1312,9 @@ export const register: Register = on => {
     const ask = (text: string) => $.prompt.submit({ text })
     const card = (s: SceneRow, i: number) => {
       const line = linked ? r.script[i] ?? s.label : s.label
-      const input = r.openInput?.index === i ? r.openInput : null
+      const open = r.openInput
+      const input = open?.index === i && (!open.field || (open.narration === s.slide?.narration && s.slide?.fields.includes(open.field))) ? open : null
+      const slideText = (s.slide?.fields ?? []).map(field => (field === 'items' ? s.slide?.items?.join('、') : s.slide?.[field])).filter(Boolean).join(' · ')
       return (
         <Box flexDirection="column" paddingLeft={3}>
           <Box flexDirection="row" gap={1}>
@@ -1298,6 +1342,11 @@ export const register: Register = on => {
                 )}
               </Box>
               <Text wrap="wrap">{line}</Text>
+              {slideText ? (
+                <Text dimColor wrap="wrap">
+                  畫面：{slideText}
+                </Text>
+              ) : null}
               {r.lint
                 .filter(w => w.row === i)
                 .map((w, n) => (
@@ -1316,7 +1365,19 @@ export const register: Register = on => {
                     onPress={() => update($, run, x => ({ ...x, openInput: input?.kind === 'insert' ? null : { kind: 'insert' as const, index: i } }))}
                   />
                 )}
-                {s.fixedText ? null : (
+                {s.slide?.fields.map(field => (
+                  <Button
+                    key={`edit-${field}-${i}`}
+                    label={`✎ ${SLIDE_LABELS[field]}`}
+                    onPress={() =>
+                      update($, run, x => ({
+                        ...x,
+                        openInput: input?.kind === 'edit' && input.field === field ? null : { kind: 'edit' as const, index: i, field, narration: s.slide?.narration },
+                      }))
+                    }
+                  />
+                ))}
+                {s.fixedText || s.narrated ? null : (
                   <Button
                     key={`edit-${i}`}
                     label="✎ 改字"
@@ -1348,7 +1409,16 @@ export const register: Register = on => {
               }}
             />
           ) : null}
-          {input?.kind === 'edit' ? (
+          {input?.kind === 'edit' && input.field && s.slide ? (
+            <Input
+              key={`edit-${input.field}-input-${i}`}
+              value={input.field === 'items' ? (s.slide.items ?? []).join(ITEM_SEP) : s.slide[input.field]}
+              placeholder={input.field === 'items' ? `條列改成…（用「${ITEM_SEP}」分開）` : `${SLIDE_LABELS[input.field]}改成…`}
+              submitLabel="改好了"
+              autoFocus
+              onSubmit={value => editSlide($, i, input.field!, value, input.narration ?? '')}
+            />
+          ) : input?.kind === 'edit' && !input.field && !s.narrated ? (
             <Input
               key={`edit-input-${i}`}
               value={line}
