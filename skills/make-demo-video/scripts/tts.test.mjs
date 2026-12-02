@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { cacheKey, estimate, geminiAudio, geminiRequest, pickVoice, readWav, retryAfter, stripProvenance, synthesize, wav } from "./tts.mjs";
+import { PROVIDERS, VOICES, cacheKey, ttsRequest, estimate, geminiAudio, geminiRequest, pickVoice, readWav, retryAfter, stripProvenance, synthesize, wav } from "./tts.mjs";
 
 const GEMINI = pickVoice({ GEMINI_API_KEY: "g" });
 
@@ -16,6 +16,13 @@ test("選聲音：要有 GEMINI_API_KEY；聲音、模型、語氣可以用環�
   assert.throws(() => pickVoice({}), /GEMINI_API_KEY[\s\S]*AI Studio/);
   const custom = pickVoice({ GEMINI_API_KEY: "g", GEMINI_TTS_MODEL: "m", GEMINI_VOICE: "Puck", GEMINI_STYLE: "" });
   assert.deepEqual([custom.model, custom.voice, custom.style], ["m", "Puck", ""]);
+});
+
+test("選聲音：分鏡表的 voice 優先於環境變數 GEMINI_VOICE；面板給的選項是 Kore 女聲與 Achird 男聲", () => {
+  assert.deepEqual(VOICES.map((v) => [v.id, v.label]), [["Kore", "Kore 女聲"], ["Achird", "Achird 男聲"]]);
+  assert.equal(pickVoice({ GEMINI_API_KEY: "g" }, { voice: "Achird" }).voice, "Achird");
+  assert.equal(pickVoice({ GEMINI_API_KEY: "g", GEMINI_VOICE: "Puck" }, { voice: "Achird" }).voice, "Achird");
+  assert.equal(pickVoice({ GEMINI_API_KEY: "g", GEMINI_VOICE: "Puck" }, {}).voice, "Puck");
 });
 
 test("快取鍵：文字、聲音、語氣任何一個變了就不同，同樣的輸入永遠一樣", () => {
@@ -126,4 +133,61 @@ test("wav() 與 readWav() 來回一致；readWav 認得 44 位元組以外的檔
   const extra = Buffer.concat([w.subarray(0, 36), Buffer.from("LIST"), Buffer.from([4, 0, 0, 0]), Buffer.from("abcd"), w.subarray(36)]);
   extra.writeUInt32LE(extra.length - 8, 4);
   assert.deepEqual(readWav(extra).samples, readWav(w).samples);
+});
+
+const AZURE_ENV = { AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "eastasia" };
+const FISH_ENV = { FISH_API_KEY: "fish-secret", FISH_VOICE: "my-voice-id" };
+
+test("供應商：預設 Gemini；分鏡表的 tts 可以換成 Azure 或 Fish Audio，各自要自己的金鑰", () => {
+  assert.deepEqual(Object.keys(PROVIDERS), ["gemini", "azure", "fish"]);
+  assert.deepEqual(PROVIDERS.azure.voices.map((v) => [v.id, v.label]), [["zh-TW-HsiaoChenNeural", "HsiaoChen 女聲"], ["zh-TW-YunJheNeural", "YunJhe 男聲"]]);
+  const az = pickVoice(AZURE_ENV, { tts: "azure" });
+  assert.deepEqual([az.provider, az.voice, az.style], ["azure", "zh-TW-HsiaoChenNeural", ""]);
+  assert.equal(pickVoice(AZURE_ENV, { tts: "azure", voice: "zh-TW-YunJheNeural" }).voice, "zh-TW-YunJheNeural");
+  assert.throws(() => pickVoice({ AZURE_SPEECH_KEY: "k" }, { tts: "azure" }), /AZURE_SPEECH_REGION/);
+  const fish = pickVoice(FISH_ENV, { tts: "fish" });
+  assert.deepEqual([fish.provider, fish.voice, fish.model], ["fish", "my-voice-id", "s2-pro"]);
+  assert.throws(() => pickVoice({ FISH_API_KEY: "k" }, { tts: "fish" }), /FISH_VOICE/);
+  assert.throws(() => pickVoice({}, { tts: "fish" }), /FISH_API_KEY/);
+  assert.notEqual(cacheKey(az, "你好"), cacheKey(pickVoice({ GEMINI_API_KEY: "g" }), "你好"), "換供應商就要重新合成");
+});
+
+test("Azure 請求：SSML 包住要念的字（跳脫特殊字元），要 16-bit PCM 的 WAV，金鑰只在標頭", () => {
+  const v = pickVoice(AZURE_ENV, { tts: "azure" });
+  const { url, init } = ttsRequest(v, "A&B <好>", AZURE_ENV);
+  assert.equal(url, "https://eastasia.tts.speech.microsoft.com/cognitiveservices/v1");
+  assert.equal(init.headers["Ocp-Apim-Subscription-Key"], "az-secret");
+  assert.equal(init.headers["X-Microsoft-OutputFormat"], "riff-24khz-16bit-mono-pcm");
+  assert.match(init.body, /xml:lang="zh-TW"/);
+  assert.match(init.body, /<voice name="zh-TW-HsiaoChenNeural">A&amp;B &lt;好&gt;<\/voice>/);
+  assert.ok(!url.includes("secret") && !init.body.includes("secret"));
+});
+
+test("Fish Audio 請求：用 FISH_VOICE 的聲音模型、要 24kHz PCM，金鑰只在標頭", () => {
+  const v = pickVoice(FISH_ENV, { tts: "fish" });
+  const { url, init } = ttsRequest(v, "你好", FISH_ENV);
+  assert.equal(url, "https://api.fish.audio/v1/tts");
+  assert.equal(init.headers.Authorization, "Bearer fish-secret");
+  assert.equal(init.headers.model, "s2-pro");
+  assert.deepEqual(JSON.parse(init.body), { text: "你好", reference_id: "my-voice-id", format: "pcm", sample_rate: 24000 });
+});
+
+test("合成：Azure 回 WAV 照原樣、Fish Audio 回 PCM 包成 WAV；失敗訊息帶供應商名字、不帶金鑰", async () => {
+  const reply = (body) => async () => ({ ok: true, status: 200, arrayBuffer: async () => body, json: async () => ({}), text: async () => "" });
+  const az = pickVoice(AZURE_ENV, { tts: "azure" });
+  assert.deepEqual(await synthesize(az, "你好", { env: AZURE_ENV, fetch: reply(wav(pcm, 24000)) }), wav(pcm, 24000));
+  const fish = pickVoice(FISH_ENV, { tts: "fish" });
+  assert.deepEqual(await synthesize(fish, "你好", { env: FISH_ENV, fetch: reply(pcm) }), wav(pcm, 24000));
+  const denied = async () => ({ ok: false, status: 401, json: async () => ({}), text: async () => "Unauthorized", headers: new Map() });
+  await assert.rejects(
+    synthesize(az, "你好", { env: AZURE_ENV, fetch: denied, sleep: async () => {} }),
+    (err) => /Azure 語音合成失敗：HTTP 401/.test(err.message) && !err.message.includes("secret"),
+  );
+});
+
+test("費用估算：Azure 照字數（每百萬字 15 美元）、Fish Audio 照 UTF-8 bytes（每百萬 bytes 15 美元），只當參考", () => {
+  const az = estimate({ provider: "azure" }, ["一二三四五六"]);
+  assert.equal(az.usd, (6 * 15) / 1e6);
+  const fish = estimate({ provider: "fish" }, ["一二三四五六"]);
+  assert.equal(fish.usd, (18 * 15) / 1e6, "中文一字 3 bytes");
 });

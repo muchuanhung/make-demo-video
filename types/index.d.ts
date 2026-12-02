@@ -80,8 +80,10 @@ export type Run = {
   /**
    * 口述簡報的旁白：面板跑 narrate.mjs --dry-run 的結果。report 是印出來的說明（費用、或沒有金鑰時怎麼申請），
    * pending 是還要合成幾段（0 就是都合成好了；沒有金鑰、估不出來時是 null）。不是口述簡報時整個是 null。
+   * provider 是分鏡表的 tts（沒寫是 gemini），估不出來時也有，面板才能換回來。
+   * voice 估得出來時是 narrate.mjs 會用的聲音（含 GEMINI_VOICE、FISH_VOICE）；估不出來時照分鏡表的 voice，沒寫就是那一家的第一個聲音。Fish Audio 估不出來、分鏡表又沒寫 voice 時是 null。
    */
-  narration: { pending: number | null; report: string } | null
+  narration: { pending: number | null; report: string; provider: string; voice: string | null } | null
 }
 
 declare module 'claude-code' {

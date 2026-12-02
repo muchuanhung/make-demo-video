@@ -84,13 +84,35 @@ AI 語音偶爾會念錯多音字、人名或產品名。**使用者聽過、說
 - 詞典裡的詞沒出現在任何旁白時，`check.mjs` 會提醒（多半是打錯字）。
 - 念法空白、不是字串，或 `pronounce` 不是 `{ }` 時，`narrate.mjs`（含 `--dry-run`）會停下來說哪裡錯，不報價也不合成；照訊息改好分鏡表再跑。
 
+## 供應商與聲音
+
+旁白預設用 Gemini 的 Kore（女聲）。分鏡表最上層的 `tts` 選供應商、`voice` 選聲音：
+
+```json
+"tts": "azure",
+"voice": "zh-TW-YunJheNeural"
+```
+
+| `tts` | 要的環境變數 | `voice` | 計費（只當參考） |
+|---|---|---|---|
+| `gemini`（預設） | `GEMINI_API_KEY` | `Kore`（女聲，預設）、`Achird`（男聲） | 照語音秒數 |
+| `azure` | `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION` | `zh-TW-HsiaoChenNeural`（女聲，預設）、`zh-TW-YunJheNeural`（男聲） | 照字數 |
+| `fish` | `FISH_API_KEY`、`FISH_VOICE`（聲音模型 id，例如自己複製的聲音） | 不寫就用 `FISH_VOICE` | 照 UTF-8 bytes |
+
+- 面板 ④ 有供應商按鈕（Gemini／Azure／Fish Audio）與那一家的聲音按鈕，按了直接改分鏡表並重估費用；換供應商時 `voice` 會拿掉，回到那一家的預設。使用者在對話裡說要換時，Claude 改 `tts`、`voice`。
+- 音檔名照供應商與聲音算：換了任何一個，每一頁都要重新合成，照「旁白」那一節先估費用、問過使用者。
+- Azure 一次最多合成約 10 分鐘的語音。整份估出來超過 540 秒時，`narrate.mjs` 自動改成每頁各自合成，`--dry-run` 的報價會寫出原因；各頁的聲音可能不太一致，轉述時一起告訴使用者。
+- 選的那一家沒有金鑰時，`narrate.mjs --dry-run` 會說怎麼申請，把那段話轉告使用者；面板上照樣可以換回有金鑰的那一家。
+- 沒寫 `voice` 時看各家的環境變數（`GEMINI_VOICE`、`AZURE_VOICE`、`FISH_VOICE`），再沒有就用那一家的預設。`tts` 不是這三種、`voice` 寫成空字串、不是字串，或不是 `tts` 那一家的聲音（例如 Azure 寫 `Kore`）時，`narrate.mjs`（含 `--dry-run`）會停下來說哪裡錯，不報價。換供應商時記得一起改 `voice` 或拿掉。
+- 旁白的文字會送到選的那一家。Gemini 免費額度的金鑰送出的內容可能被用來改進 Google 的產品；其他兩家請使用者自己確認帳號的資料使用條款。
+
 ## 拍數
 
 這一包不排拍數。每一頁的長度＝前留白 0.4 秒＋旁白長度＋後留白 0.8 秒。分鏡表最上層的 `beat` 寫 0.5，只給配樂的節拍用。
 
 ## 旁白（③ 分鏡表寫好後、④ 算圖前）
 
-旁白用 Gemini 合成，要使用者自己的 `GEMINI_API_KEY`（環境變數），費用由金鑰的帳號付。**一定要先問過使用者才真的合成**：
+旁白預設用 Gemini 合成，要使用者自己的 `GEMINI_API_KEY`（環境變數），費用由金鑰的帳號付；換成 Azure 或 Fish Audio 時要那一家的金鑰（見「供應商與聲音」）。**一定要先問過使用者才真的合成**：
 
 1. 先估費用，不呼叫 API：
 
