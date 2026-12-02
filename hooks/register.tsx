@@ -28,6 +28,8 @@ const MIN_SCENES = 3
 const MAX_SCENES = 12 // 跟 SKILL.md 的幕數範圍（3–12）一致
 const CUSTOM = 'custom'
 const DEFAULT_CUT = 'fast-tour'
+/** ① 剪法卡的固定順序，跟 README 剪法表一樣（scripts/panel-lists.test.mjs 會對照）；數字快捷鍵 1–4 才不會跟著推薦變。沒列在這裡的剪法照 id 排在最後。 */
+const CUT_ORDER = [DEFAULT_CUT, 'signature', 'walkthrough', 'narrated-slides']
 
 const FRESH: Run = {
   isActive: false,
@@ -63,7 +65,7 @@ const FRESH: Run = {
 }
 
 // 欄位改了就換 shape，舊版存下的值會被丟掉，不會讀到形狀不對的資料。
-const run = atom({ plugin: 'make-demo-video', key: 'run' } as const, FRESH, { shape: 'run-10' })
+const run = atom({ plugin: 'make-demo-video', key: 'run' } as const, FRESH, { shape: 'run-11' })
 
 /** thumb：PNG 縮圖路徑（終端機用 Image 畫）；svg：VS Code、桌面版等畫面用的縮圖（它們沒有 Image，但有 Svg）。 */
 type Thumb = { thumb: string | null; svg: string | null }
@@ -302,7 +304,8 @@ async function loadCuts($: $Like) {
       // 壞掉的剪法包不擋面板；cuts.test.mjs 會擋下格式錯誤
     }
   }
-  cuts = found.sort((a, b) => (a.id === DEFAULT_CUT ? -1 : b.id === DEFAULT_CUT ? 1 : a.id.localeCompare(b.id)))
+  const rank = (id: string) => (CUT_ORDER.includes(id) ? CUT_ORDER.indexOf(id) : CUT_ORDER.length)
+  cuts = found.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id))
 }
 
 /** $.fs.read 的結果一律轉成文字（預設就是文字；保險起見也處理 bytes）。 */
@@ -516,19 +519,88 @@ async function regenFramesOnce($: $Like) {
  * 沒有金鑰時它會說怎麼申請，原樣顯示給使用者。
  */
 async function estimateNarration($: $Like, board: string): Promise<Run['narration']> {
+  // 供應商與聲音照分鏡表：沒有金鑰、估不出來時也要標得出目前選的，使用者才能換回有金鑰的那一家
+  const chosen = await readText($, board)
+    .then(t => JSON.parse(t) as { tts?: unknown; voice?: unknown })
+    .catch(() => ({}) as { tts?: unknown; voice?: unknown })
+  const provider = typeof chosen.tts === 'string' && PROVIDERS.some(p => p.id === chosen.tts) ? chosen.tts : 'gemini'
+  const fallback = typeof chosen.voice === 'string' && chosen.voice ? chosen.voice : (PROVIDERS.find(p => p.id === provider)?.voices[0]?.id ?? null)
+  const fail = (report: string) => ({ pending: null, report, provider, voice: fallback })
   try {
     const res = await $.process.run(
       ['node', `${$.plugin.root}/skills/make-demo-video/scripts/narrate.mjs`, '--storyboard', board, '--dry-run', '--json'],
       { timeoutMs: 30_000 },
     )
-    if (res.exitCode !== 0) return { pending: null, report: (errorLine(res.stderr) ?? `結束碼 ${res.exitCode}`).trim() }
+    if (res.exitCode !== 0) return fail((errorLine(res.stderr) ?? `結束碼 ${res.exitCode}`).trim())
     // 讀不懂時不能當成 0（都合成好了）：那樣會在旁白還沒合成時給「合成影片」
-    const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown }
+    const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown; voice?: unknown }
     if (typeof v.pending !== 'number' || typeof v.report !== 'string') throw new Error('narrate.mjs --dry-run --json 的輸出看不懂')
-    return { pending: v.pending, report: v.report.trim() }
+    return { pending: v.pending, report: v.report.trim(), provider, voice: typeof v.voice === 'string' && v.voice ? v.voice : fallback }
   } catch (err) {
-    return { pending: null, report: `估不出旁白費用：${reason(err)}` }
+    return fail(`估不出旁白費用：${reason(err)}`)
   }
+}
+
+/**
+ * 旁白的供應商與聲音選項：跟 scripts/tts.mjs 的 PROVIDERS 一致（面板不 import skill 的腳本；scripts/panel-lists.test.mjs 會對照兩份）。第一個是預設。
+ * Fish Audio 沒有內建聲音，用環境變數 FISH_VOICE 指定聲音模型 id。
+ */
+const PROVIDERS = [
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    voices: [
+      { id: 'Kore', label: 'Kore 女聲' },
+      { id: 'Achird', label: 'Achird 男聲' },
+    ],
+  },
+  {
+    id: 'azure',
+    label: 'Azure',
+    voices: [
+      { id: 'zh-TW-HsiaoChenNeural', label: 'HsiaoChen 女聲' },
+      { id: 'zh-TW-YunJheNeural', label: 'YunJhe 男聲' },
+    ],
+  },
+  { id: 'fish', label: 'Fish Audio', voices: [] as { id: string; label: string }[] },
+]
+
+/** 換旁白的供應商：寫進分鏡表的 tts，聲音拿掉（回到那一家的預設）；跟換聲音一樣要重新生成配音。 */
+async function editTtsNow($: $Like, tts: string): Promise<boolean | undefined> {
+  const r = await read($, run)
+  if (!r.out || r.narration?.provider === tts) return
+  const boardPath = join(r.out, 'storyboard.json')
+  const board = JSON.parse(await readText($, boardPath)) as Record<string, unknown>
+  board.tts = tts
+  delete board.voice
+  await $.fs.write(boardPath, JSON.stringify(board, null, 2) + '\n')
+  await update($, run, x => ({ ...x, isEdited: true, openInput: null, ...staleFrames() }))
+  await refresh($)
+  return true
+}
+
+async function editTts($: $Like, tts: string) {
+  if (await serial(() => editTtsNow($, tts))) await regenFrames($)
+}
+
+/** 換旁白的聲音：寫進分鏡表最上層的 voice。音檔名照聲音算，換了就要重新生成配音（重算縮圖時會重估費用）。 */
+async function editVoiceNow($: $Like, voice: string): Promise<boolean | undefined> {
+  const r = await read($, run)
+  if (!r.out || r.narration?.voice === voice) return
+  const boardPath = join(r.out, 'storyboard.json')
+  const board = JSON.parse(await readText($, boardPath)) as Record<string, unknown>
+  // 按鈕是照畫面上那一家畫的，排在換供應商後面跑時分鏡表已經是別家，寫進去會在合成時 HTTP 400
+  const tts = typeof board.tts === 'string' ? board.tts : 'gemini'
+  if (!PROVIDERS.find(p => p.id === tts)?.voices.some(v => v.id === voice)) return
+  board.voice = voice
+  await $.fs.write(boardPath, JSON.stringify(board, null, 2) + '\n')
+  await update($, run, x => ({ ...x, isEdited: true, openInput: null, ...staleFrames() }))
+  await refresh($)
+  return true
+}
+
+async function editVoice($: $Like, voice: string) {
+  if (await serial(() => editVoiceNow($, voice))) await regenFrames($)
 }
 
 /** 這次還沒算過縮圖，或分鏡表在上次算縮圖之後又改過（例如用 sed 改、面板認不出來）。 */
@@ -1657,6 +1729,34 @@ export const register: Register = on => {
                 🎙 {line}
               </Text>
             ))}
+            {r.out ? (
+              <Box gap={1}>
+                {PROVIDERS.map(p => (
+                  <Button
+                    key={`tts-${p.id}`}
+                    label={`${r.narration?.provider === p.id ? '●' : '○'} ${p.label}`}
+                    variant={r.narration?.provider === p.id ? 'primary' : 'secondary'}
+                    onPress={() => editTts($, p.id)}
+                  />
+                ))}
+              </Box>
+            ) : null}
+            {r.out && r.narration.provider === 'fish' ? (
+              <Text dimColor wrap="wrap">
+                🎙 Fish Audio 的聲音用環境變數 FISH_VOICE（聲音模型 id，例如自己複製的聲音）
+              </Text>
+            ) : r.out ? (
+              <Box gap={1}>
+                {(PROVIDERS.find(p => p.id === r.narration?.provider)?.voices ?? []).map(v => (
+                  <Button
+                    key={`voice-${v.id}`}
+                    label={`${r.narration?.voice === v.id ? '●' : '○'} ${v.label}`}
+                    variant={r.narration?.voice === v.id ? 'primary' : 'secondary'}
+                    onPress={() => editVoice($, v.id)}
+                  />
+                ))}
+              </Box>
+            ) : null}
             {voicePending !== null && voicePending > 0 && r.out ? (
               <Box>
                 <Button

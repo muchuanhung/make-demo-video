@@ -417,6 +417,20 @@ test('終端機上 ① 剪法卡用 Image 畫縮圖；沒有縮圖的剪法只�
   await ui.unmount()
 })
 
+test('① 剪法卡順序固定、跟 README 剪法表一樣；推薦的剪法只預選，不挪到前面；沒列在順序裡的剪法照 id 排在最後', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs)
+  await begin($, 'terminal')
+  await $.tool.call({ tool: 'mcp__make-demo-video__show_options', out: 'docs/demo', cuts: ['narrated-slides', 'walkthrough'] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const keys = (await ui.findAll({ type: 'Button' }))
+    .map(found => String(found.props.key ?? found.key ?? ''))
+    .filter(key => key.startsWith('cut-'))
+  expect(keys).toEqual(['cut-fast-tour', 'cut-signature', 'cut-walkthrough', 'cut-narrated-slides', 'cut-pain-point'])
+  await ui.unmount()
+})
+
 test('VS Code 聊天面板沒有 Image：① 剪法卡改用 SVG 包住 PNG 縮圖', async ($, on) => {
   const fs = fakeFs(on)
   fs.put('CUTS/fast-tour/thumb.png', 'png-bytes')
@@ -1589,5 +1603,104 @@ test('口述簡報：改了分鏡表、還在重算縮圖與費用時，不給�
   expect(await ui.find({ type: 'Text', text: /原因見下方/ })).toBeFalsy()
   release()
   await editing
+  await ui.unmount()
+})
+
+test('口述簡報：④ 可以選 Kore 女聲或 Achird 男聲，選了寫進分鏡表的 voice、重估費用；換聲音要重新生成配音', async ($, on) => {
+  const fs = fakeFs(on)
+  // 假的 narrate.mjs --dry-run：聲音照分鏡表的 voice（沒寫是 Kore），Kore 合成過、Achird 還沒有
+  const boardVoice = () => (JSON.parse(fs.files.get('docs/demo/storyboard.json')?.text ?? '{}') as { voice?: string }).voice ?? 'Kore'
+  const { runs } = engine(on, fs, {
+    narrate: () => {
+      const voice = boardVoice()
+      return { exitCode: 0, stdout: JSON.stringify(voice === 'Kore' ? { ...JSON.parse(DRY_DONE), voice } : { ...JSON.parse(DRY_TODO), voice }) }
+    },
+  })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Button', key: 'voice-Kore' }))?.text).toBe('● Kore 女聲')
+  expect((await ui.find({ type: 'Button', key: 'voice-Achird' }))?.text).toBe('○ Achird 男聲')
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeTruthy()
+
+  const estimates = () => runs.filter(a => a.some(x => x.endsWith('narrate.mjs'))).length
+  const before = estimates()
+  await ui.press({ key: 'voice-Achird' })
+  await ui.redraw()
+  expect(boardVoice()).toBe('Achird')
+  expect(estimates()).toBeGreaterThan(before)
+  expect((await ui.find({ type: 'Button', key: 'voice-Achird' }))?.text).toBe('● Achird 男聲')
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+
+  // 按已經選的那個不改檔、不重估
+  const again = estimates()
+  await ui.press({ key: 'voice-Achird' })
+  expect(estimates()).toBe(again)
+  await ui.unmount()
+})
+
+test('口述簡報：④ 可以換供應商（Gemini、Azure、Fish Audio），換了寫進分鏡表的 tts、聲音回到那一家的預設；沒有金鑰時照樣能換回來', async ($, on) => {
+  const fs = fakeFs(on)
+  const board = () => JSON.parse(fs.files.get('docs/demo/storyboard.json')?.text ?? '{}') as { tts?: string; voice?: string }
+  // 假的 narrate.mjs --dry-run：Gemini 有金鑰（都合成過），Azure 沒有金鑰
+  engine(on, fs, {
+    narrate: () =>
+      (board().tts ?? 'gemini') === 'gemini'
+        ? { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(DRY_DONE), provider: 'gemini', voice: board().voice ?? 'Kore' }) }
+        : { exitCode: 1, stderr: 'Azure 要 AZURE_SPEECH_KEY 與 AZURE_SPEECH_REGION：到 Azure 入口網站建立「語音服務」資源' },
+  })
+  await begin($)
+  await writeBoth($, fs, { ...NARR_BOARD, voice: 'Achird' }, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Button', key: 'tts-gemini' }))?.text).toBe('● Gemini')
+  expect((await ui.find({ type: 'Button', key: 'tts-azure' }))?.text).toBe('○ Azure')
+  expect((await ui.find({ type: 'Button', key: 'tts-fish' }))?.text).toBe('○ Fish Audio')
+
+  await ui.press({ key: 'tts-azure' })
+  await ui.redraw()
+  expect(board().tts).toBe('azure')
+  expect(board().voice).toBeUndefined()
+  // 沒有金鑰：顯示怎麼申請、不給生成配音，但供應商與聲音按鈕還在，可以換回來
+  expect(await ui.find({ type: 'Text', text: /AZURE_SPEECH_KEY/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect((await ui.find({ type: 'Button', key: 'voice-zh-TW-HsiaoChenNeural' }))?.text).toBe('● HsiaoChen 女聲')
+  expect((await ui.find({ type: 'Button', key: 'voice-zh-TW-YunJheNeural' }))?.text).toBe('○ YunJhe 男聲')
+  expect(await ui.find({ type: 'Button', key: 'voice-Kore' })).toBeFalsy()
+
+  // Fish Audio 沒有內建聲音：說明用 FISH_VOICE
+  await ui.press({ key: 'tts-fish' })
+  await ui.redraw()
+  expect(board().tts).toBe('fish')
+  expect(await ui.find({ type: 'Text', text: /FISH_VOICE/ })).toBeTruthy()
+
+  await ui.press({ key: 'tts-gemini' })
+  await ui.redraw()
+  expect(board().tts).toBe('gemini')
+  expect((await ui.find({ type: 'Button', key: 'voice-Kore' }))?.text).toBe('● Kore 女聲')
+  await ui.unmount()
+})
+
+test('口述簡報：④ 按的聲音不是分鏡表 tts 那一家的就不寫（同一個畫面連按 Azure 再按 Achird；Claude 改了 tts、面板還沒重讀）', async ($, on) => {
+  const fs = fakeFs(on)
+  const board = () => JSON.parse(fs.files.get('docs/demo/storyboard.json')?.text ?? '{}') as { tts?: string; voice?: string }
+  engine(on, fs, {
+    narrate: () => ({ exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(DRY_DONE), provider: board().tts ?? 'gemini', voice: board().voice ?? 'Kore' }) }),
+  })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+
+  // 兩次按下排進同一個佇列，第二次跑的時候分鏡表已經是 Azure
+  await Promise.all([ui.press({ key: 'tts-azure' }), ui.press({ key: 'voice-Achird' })])
+  expect(board().tts).toBe('azure')
+  expect(board().voice).toBeUndefined()
+
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...board(), tts: 'gemini' }))
+  await ui.redraw()
+  await ui.press({ key: 'voice-zh-TW-YunJheNeural' })
+  expect(board().voice).toBeUndefined()
   await ui.unmount()
 })

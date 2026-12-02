@@ -1,23 +1,70 @@
-// 口述簡報的旁白合成：組 Gemini 請求、把回應變成 WAV、估費用。
+// 口述簡報的旁白合成：組 Gemini／Azure／Fish Audio 的請求、把回應變成 WAV、估費用。
 // 金鑰只從環境變數讀，只放在請求標頭，不寫進任何檔案。
 import { createHash } from "node:crypto";
 
 const GEMINI_STYLE = "natural and conversational, like giving a weekly progress update to colleagues";
 
 /**
- * 目前只接 Gemini，本機語音之後另外做。
- * 語氣說明照 Gemini 文件放 speech_metadata.style；口音靠選聲音決定，不寫在 style 裡。
+ * 旁白的供應商與面板上給使用者選的聲音（分鏡表最上層的 tts 與 voice）；第一個是預設。
+ * Fish Audio 沒有內建聲音：用環境變數 FISH_VOICE 指定聲音模型 id（例如自己複製的聲音）。
+ * 面板（hooks/register.tsx）有一份一樣的清單，改這裡要一起改；panel-lists.test.mjs 會對照兩份。
  */
-export function pickVoice(env) {
-  if (!env.GEMINI_API_KEY) {
-    throw new Error("沒有 GEMINI_API_KEY：到 Google AI Studio（aistudio.google.com）的 API keys 頁申請，設成環境變數再重跑。費用由金鑰的帳號付");
+export const PROVIDERS = {
+  gemini: {
+    label: "Gemini",
+    sendTo: "Google 的 Gemini API",
+    voices: [
+      { id: "Kore", label: "Kore 女聲" },
+      { id: "Achird", label: "Achird 男聲" },
+    ],
+  },
+  azure: {
+    label: "Azure",
+    sendTo: "Microsoft 的 Azure 語音服務",
+    voices: [
+      { id: "zh-TW-HsiaoChenNeural", label: "HsiaoChen 女聲" },
+      { id: "zh-TW-YunJheNeural", label: "YunJhe 男聲" },
+    ],
+  },
+  fish: { label: "Fish Audio", sendTo: "Fish Audio", voices: [] },
+};
+export const VOICES = PROVIDERS.gemini.voices;
+
+/**
+ * 這份分鏡表用哪一家、哪個聲音（不檢查金鑰，面板與 attachNarration 也用）。
+ * 聲音：分鏡表的 voice（面板上選的）優先，其次各家的環境變數，都沒有用那一家的預設。
+ * Gemini 的語氣說明照官方文件放 speech_metadata.style；口音靠選聲音決定，不寫在 style 裡。
+ */
+export function resolveVoice(env, board = {}) {
+  const provider = board.tts || "gemini";
+  if (provider === "azure") {
+    return { provider, model: "azure-neural", voice: board.voice || env.AZURE_VOICE || PROVIDERS.azure.voices[0].id, style: "" };
+  }
+  if (provider === "fish") {
+    return { provider, model: env.FISH_MODEL || "s2-pro", voice: board.voice || env.FISH_VOICE || "", style: "" };
   }
   return {
     provider: "gemini",
     model: env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
-    voice: env.GEMINI_VOICE || "Kore",
+    voice: board.voice || env.GEMINI_VOICE || VOICES[0].id,
     style: env.GEMINI_STYLE ?? GEMINI_STYLE,
   };
+}
+
+/** 選聲音並確認那一家的金鑰都設好了；缺什麼就說怎麼申請。 */
+export function pickVoice(env, board = {}) {
+  const v = resolveVoice(env, board);
+  if (v.provider === "azure" && !(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION)) {
+    throw new Error("Azure 要 AZURE_SPEECH_KEY 與 AZURE_SPEECH_REGION：到 Azure 入口網站建立「語音服務」資源，金鑰與區域（例如 eastasia）設成環境變數再重跑。費用由那個 Azure 帳號付");
+  }
+  if (v.provider === "fish") {
+    if (!env.FISH_API_KEY) throw new Error("Fish Audio 要 FISH_API_KEY：到 fish.audio 的 API 頁申請，設成環境變數再重跑。費用由那個帳號付");
+    if (!v.voice) throw new Error("Fish Audio 要指定聲音：把聲音模型 id（例如自己複製的聲音）設成環境變數 FISH_VOICE，或寫在分鏡表的 voice");
+  }
+  if (v.provider === "gemini" && !env.GEMINI_API_KEY) {
+    throw new Error("沒有 GEMINI_API_KEY：到 Google AI Studio（aistudio.google.com）的 API keys 頁申請，設成環境變數再重跑。費用由金鑰的帳號付");
+  }
+  return v;
 }
 
 /** 音檔的檔名：同一段字、同一個聲音永遠同一個名字，改了任何一項才重新合成。 */
@@ -40,6 +87,49 @@ export function geminiRequest(v, text, key) {
       }),
     },
   };
+}
+
+const escapeXml = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const SAMPLE_RATE = 24000;
+
+/** 各家的請求（只組、不送出，測試才不用打 API）。金鑰只放在標頭。 */
+export function ttsRequest(v, text, env) {
+  if (v.provider === "azure") {
+    const lang = v.voice.split("-").slice(0, 2).join("-");
+    return {
+      url: `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
+      init: {
+        method: "POST",
+        headers: {
+          "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
+          "Content-Type": "application/ssml+xml",
+          "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
+          "User-Agent": "make-demo-video",
+        },
+        body: `<speak version="1.0" xml:lang="${lang}"><voice name="${escapeXml(v.voice)}">${escapeXml(text)}</voice></speak>`,
+      },
+    };
+  }
+  if (v.provider === "fish") {
+    return {
+      url: "https://api.fish.audio/v1/tts",
+      init: {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.FISH_API_KEY}`, "Content-Type": "application/json", model: v.model },
+        body: JSON.stringify({ text, reference_id: v.voice, format: "pcm", sample_rate: SAMPLE_RATE }),
+      },
+    };
+  }
+  return geminiRequest(v, text, env.GEMINI_API_KEY);
+}
+
+/** 回應 → WAV：Gemini 是 JSON 裡的 base64 PCM，Azure 直接是 WAV，Fish Audio 是沒有檔頭的 PCM。 */
+async function audioOf(v, res) {
+  if (v.provider === "gemini") return geminiAudio(await res.json());
+  const body = Buffer.from(await res.arrayBuffer());
+  if (v.provider === "fish") return wav(body, SAMPLE_RATE);
+  readWav(body); // 不是 16-bit PCM 的 WAV 就在這裡停下，不存一個之後讀不了的音檔
+  return body;
 }
 
 export function wav(pcm, rate = 24000, channels = 1) {
@@ -128,20 +218,24 @@ export function retryAfter(status, body, attempt) {
 
 /** 合成一段旁白，回傳 WAV。fetch、sleep 可以換成假的（測試用）。 */
 export async function synthesize(v, text, { env = process.env, fetch = globalThis.fetch, sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = () => {} } = {}) {
-  const { url, init } = geminiRequest(v, text, env.GEMINI_API_KEY);
+  const { url, init } = ttsRequest(v, text, env);
+  const name = PROVIDERS[v.provider]?.label ?? v.provider;
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, { ...init, signal: AbortSignal.timeout(120_000) });
-    if (res.ok) return geminiAudio(await res.json());
+    if (res.ok) return audioOf(v, res);
     const raw = await res.text();
     let body = null;
     try { body = JSON.parse(raw); } catch {}
-    const wait = retryAfter(res.status, body, attempt);
-    if (wait == null) throw new Error(`Gemini 語音合成失敗：HTTP ${res.status}：${(body?.error?.message ?? raw).slice(0, 300)}`);
-    // 要等超過一分鐘通常是今天的額度用完了（免費額度太平洋時間午夜重置），不要讓人對著終端機乾等
+    // Azure 的 429 把要等幾秒放在 Retry-After 標頭
+    const header = Number.parseFloat(res.headers?.get?.("retry-after") ?? "");
+    const wait = Number.isFinite(header) && header > 0 && attempt < BACKOFF.length ? Math.ceil(header) : retryAfter(res.status, body, attempt);
+    if (wait == null) throw new Error(`${name} 語音合成失敗：HTTP ${res.status}：${String(body?.error?.message ?? body?.message ?? raw).slice(0, 300)}`);
+    // 要等超過一分鐘通常是今天的額度用完了（Gemini 免費額度太平洋時間午夜重置），不要讓人對著終端機乾等
     if (wait > MAX_WAIT) {
-      throw new Error(`Gemini 的額度用完了（HTTP ${res.status}），要等約 ${Math.ceil(wait / 60)} 分鐘才會恢復。可以晚點再跑，或到 Google AI Studio 綁帳單改用付費額度。`);
+      const fix = v.provider === "gemini" ? "到 Google AI Studio 綁帳單改用付費額度" : `到 ${name} 的後台看額度與方案`;
+      throw new Error(`${name} 的額度用完了（HTTP ${res.status}），要等約 ${Math.ceil(wait / 60)} 分鐘才會恢復。可以晚點再跑，或${fix}。`);
     }
-    log(`Gemini 回 HTTP ${res.status}，${wait} 秒後重試（第 ${attempt + 1} 次）`);
+    log(`${name} 回 HTTP ${res.status}，${wait} 秒後重試（第 ${attempt + 1} 次）`);
     await sleep(wait);
   }
 }
@@ -149,11 +243,21 @@ export async function synthesize(v, text, { env = process.env, fetch = globalThi
 // Gemini TTS 照輸出的音訊計費：每秒 25 個 token，gemini-3.8-flash-tts 每百萬 token 9 美元（2026 年底前的價格，2027 起 18 美元）。
 // 輸入的文字費用小到可以忽略。秒數照試聽時量到的每秒約 6 個中文字估。
 const CHARS_PER_SECOND = 6;
-const USD_PER_SECOND = { gemini: (25 * 9) / 1e6 };
+const USD_PER_SECOND = (25 * 9) / 1e6;
+// Azure 神經語音照送出的字數計費，每百萬字 15 美元；Fish Audio 照 UTF-8 bytes，每百萬 bytes 15 美元（中文一字 3 bytes）。費率會變，只當參考。
+const USD_PER_MILLION = { azure: 15, fish: 15 };
+
+// 單次請求最長能合成幾秒：Azure 即時合成（REST）一次最多約 10 分鐘的音訊，超過會被截斷；秒數是估的，留 1 分鐘餘裕。
+export const MAX_REQUEST_SECONDS = { azure: 540 };
 
 /** 合成這些字大約要多少錢（美元，只當參考）。 */
 export function estimate(v, texts) {
   const chars = texts.reduce((n, t) => n + [...t.replace(/\s/g, "")].length, 0);
   const seconds = Math.round((chars / CHARS_PER_SECOND) * 10) / 10;
-  return { chars, seconds, usd: seconds * USD_PER_SECOND[v.provider] };
+  if (v.provider === "azure") return { chars, seconds, usd: (chars * USD_PER_MILLION.azure) / 1e6 };
+  if (v.provider === "fish") {
+    const bytes = texts.reduce((n, t) => n + Buffer.byteLength(t.replace(/\s/g, ""), "utf8"), 0);
+    return { chars, seconds, usd: (bytes * USD_PER_MILLION.fish) / 1e6 };
+  }
+  return { chars, seconds, usd: seconds * USD_PER_SECOND };
 }

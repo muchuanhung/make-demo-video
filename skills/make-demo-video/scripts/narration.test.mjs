@@ -50,12 +50,12 @@ import { attachNarration } from "./narration.mjs";
 import { cacheKey, wav } from "./tts.mjs";
 
 const VOICE = { provider: "gemini", model: "m", voice: "Kore", style: "" };
-async function folder(clips) {
+async function folder(clips, voice = VOICE) {
   const dir = await mkdtemp(path.join(tmpdir(), "narr-"));
   await mkdir(path.join(dir, "narration"));
-  await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice: VOICE }));
+  await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice }));
   for (const [text, seconds] of clips) {
-    await writeFile(path.join(dir, "narration", cacheKey(VOICE, text) + ".wav"), wav(Buffer.alloc(Math.round(seconds * 24000) * 2), 24000));
+    await writeFile(path.join(dir, "narration", cacheKey(voice, text) + ".wav"), wav(Buffer.alloc(Math.round(seconds * 24000) * 2), 24000));
   }
   return dir;
 }
@@ -256,9 +256,9 @@ import { fileURLToPath } from "node:url";
 
 const NARRATE = fileURLToPath(new URL("./narrate.mjs", import.meta.url));
 // 不給金鑰：詞典檢查沒擋下時，也會在呼叫 API 前因為沒有金鑰停下來
-const runNarrate = (args) =>
+const runNarrate = (args, env = { GEMINI_API_KEY: "" }) =>
   new Promise((resolve) => {
-    execFile("node", [NARRATE, ...args], { env: { ...process.env, GEMINI_API_KEY: "" } }, (err, stdout, stderr) =>
+    execFile("node", [NARRATE, ...args], { env: { ...process.env, GEMINI_VOICE: "", ...env } }, (err, stdout, stderr) =>
       resolve({ code: err ? err.code : 0, stdout, stderr }),
     );
   });
@@ -347,7 +347,7 @@ import { dryRunSummary } from "./narration.mjs";
 test("dryRunSummary：給面板讀的 --dry-run --json，pending 是要合成幾段，report 跟 --dry-run 印的一樣", () => {
   const voice = { provider: "gemini", model: "m", voice: "Kore", style: "" };
   const jobs = [job("一二三", true), job("四五六")];
-  assert.deepEqual(dryRunSummary(jobs, voice), { pending: 2, report: dryRunReport(jobs, voice) }, "有一頁要合成就整份");
+  assert.deepEqual(dryRunSummary(jobs, voice), { pending: 2, report: dryRunReport(jobs, voice), provider: "gemini", voice: "Kore" }, "有一頁要合成就整份；voice 給面板標出目前選的聲音");
   assert.equal(dryRunSummary(jobs, voice, { perPage: true }).pending, 1);
   assert.equal(dryRunSummary([job("一二三", true)], voice).pending, 0);
 });
@@ -365,4 +365,115 @@ test("只有空白的旁白當成沒寫：不列進要合成的段落，attachNa
   assert.match(pronounceProblems({ scenes, pronounce: { " ": "空格" } }).problems[0], /原文是空的/);
   assert.match(pronounceProblems({ scenes, pronounce: { "": "空" } }).problems[0], /原文是空的/);
   assert.equal(applyPronounce("a b c", { " ": "空格" }), "a b c");
+});
+
+test("attachNarration：分鏡表的 voice 跟上次合成的聲音不同時，每一頁都當成還沒合成；寫錯格式擋下", async () => {
+  const dir = await folder([["第一頁。", 2]]);
+  const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
+  assert.equal((await attachNarration({ scenes: [{ ...page }] }, dir)).missing.length, 0);
+  assert.equal((await attachNarration({ voice: "Kore", scenes: [{ ...page }] }, dir)).missing.length, 0, "跟上次同一個聲音");
+  const { missing } = await attachNarration({ voice: "Achird", scenes: [{ ...page }] }, dir);
+  assert.equal(missing.length, 1, "換成男聲要重新合成");
+  for (const voice of ["", "  ", 3]) {
+    assert.match((await attachNarration({ voice, scenes: [{ ...page }] }, dir)).problems[0], /voice 要寫聲音的名字/);
+  }
+});
+
+test("narrate.mjs：分鏡表的 voice 寫錯格式時不報價、不合成；寫對時報價照分鏡表的聲音", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-voice-"));
+  const board = path.join(dir, "storyboard.json");
+  const scenes = [{ shot: "slide-title", heading: "a", narration: "第一頁。" }];
+  await writeFile(board, JSON.stringify({ voice: "", scenes }));
+  const bad = await runNarrate(["--storyboard", board, "--dry-run"]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /voice 要寫聲音的名字/);
+  await writeFile(board, JSON.stringify({ voice: "Achird", scenes }));
+  // --dry-run 不呼叫 API，假金鑰就夠
+  const ok = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "fake" });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).voice, "Achird");
+});
+
+test("dryRunReport：Azure、Fish Audio 寫明送到哪一家、照各家的計費估；聲音有名字時寫名字", () => {
+  const jobs = [{ rows: [0], text: "一二三四五六", cached: false }];
+  const az = dryRunReport(jobs, { provider: "azure", model: "azure-neural", voice: "zh-TW-YunJheNeural", style: "" });
+  assert.match(az, /語音：Azure（聲音 YunJhe 男聲）/);
+  assert.match(az, /送到 Microsoft 的 Azure 語音服務/);
+  assert.doesNotMatch(az, /Google/);
+  const fish = dryRunReport(jobs, { provider: "fish", model: "s2-pro", voice: "abc123", style: "" });
+  assert.match(fish, /語音：Fish Audio（s2-pro，聲音 abc123）/);
+  assert.match(fish, /送到 Fish Audio/);
+});
+
+test("attachNarration：分鏡表換了供應商（tts）也當成還沒合成；tts 不認得時擋下", async () => {
+  const dir = await folder([["第一頁。", 2]]);
+  const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
+  assert.equal((await attachNarration({ tts: "gemini", scenes: [{ ...page }] }, dir)).missing.length, 0);
+  assert.equal((await attachNarration({ tts: "azure", scenes: [{ ...page }] }, dir)).missing.length, 1);
+  assert.match((await attachNarration({ tts: "openai", scenes: [{ ...page }] }, dir)).problems[0], /tts 要寫 gemini、azure 或 fish/);
+});
+
+import { perPageFor } from "./narration.mjs";
+
+test("Azure 整份估出來超過 540 秒（單次合成約 10 分鐘的上限）就改成每頁各自合成；報價寫出原因，只合成還沒合成的頁", () => {
+  const azure = { provider: "azure", model: "azure-neural", voice: "zh-TW-YunJheNeural", style: "" };
+  const gemini = { provider: "gemini", model: "m", voice: "Kore", style: "" };
+  // 每秒約 6 個字：1650 字約 275 秒，兩段 550 秒
+  const long = [{ rows: [0], text: "一".repeat(1650), cached: true }, { rows: [1], text: "二".repeat(1650), cached: false }];
+  const short = [{ rows: [0], text: "一".repeat(1600), cached: true }, { rows: [1], text: "二".repeat(1600), cached: false }];
+
+  assert.equal(perPageFor(long, azure), true);
+  assert.equal(perPageFor(short, azure), false, "533 秒在上限內");
+  assert.equal(perPageFor(long, gemini), false, "Gemini 沒有這個上限");
+  assert.equal(perPageFor(short, azure, true), true, "--per-page 照舊");
+
+  const s = dryRunSummary(long, azure);
+  assert.equal(s.pending, 1, "已經合成過的那頁不重付");
+  assert.match(s.report, /整份約 550 秒，超過 Azure 單次合成的上限（約 10 分鐘），改成每頁各自合成/);
+  assert.match(s.report, /1650 個字/);
+  assert.equal(dryRunSummary(short, azure).pending, 2, "上限內照舊整份合成");
+  assert.equal(dryRunSummary(long, gemini).pending, 2);
+});
+
+import { voiceProblems } from "./narration.mjs";
+
+test("voiceProblems：聲音不是那一家的就擋下（Azure 寫 Kore、Gemini 寫 Azure 的聲音、Fish Audio 寫別家內建的聲音）", () => {
+  const ok = [
+    {}, { voice: "Kore" }, { voice: "Puck" }, { tts: "gemini", voice: "Achird" },
+    { tts: "azure" }, { tts: "azure", voice: "zh-TW-YunJheNeural" }, { tts: "azure", voice: "en-US-AvaMultilingualNeural" },
+    { tts: "fish" }, { tts: "fish", voice: "7f92f8afb8ec43bf81429cc1c9199cb1" },
+  ];
+  for (const board of ok) assert.deepEqual(voiceProblems(board), [], JSON.stringify(board));
+  const bad = [
+    [{ tts: "azure", voice: "Kore" }, /Azure.*zh-TW-HsiaoChenNeural/],
+    [{ tts: "gemini", voice: "zh-TW-YunJheNeural" }, /Gemini.*Kore/],
+    [{ voice: "zh-TW-YunJheNeural" }, /Gemini/],
+    [{ tts: "fish", voice: "Achird" }, /Fish Audio.*FISH_VOICE/],
+  ];
+  for (const [board, msg] of bad) {
+    const problems = voiceProblems(board);
+    assert.equal(problems.length, 1, JSON.stringify(board));
+    assert.match(problems[0], msg);
+  }
+});
+
+test("attachNarration：算圖時的 FISH_VOICE、GEMINI_VOICE 跟合成時不同或沒設，照樣找得到合成好的音檔", async (t) => {
+  const saved = { FISH_VOICE: process.env.FISH_VOICE, GEMINI_VOICE: process.env.GEMINI_VOICE };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  });
+  const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
+
+  // 合成時用 FISH_VOICE=abc123 node narrate.mjs …，算圖時沒帶
+  const fish = await folder([["第一頁。", 2]], { provider: "fish", model: "s2-pro", voice: "abc123", style: "" });
+  delete process.env.FISH_VOICE;
+  assert.equal((await attachNarration({ tts: "fish", scenes: [{ ...page }] }, fish)).missing.length, 0, "沒設 FISH_VOICE");
+  process.env.FISH_VOICE = "other";
+  assert.equal((await attachNarration({ tts: "fish", scenes: [{ ...page }] }, fish)).missing.length, 0, "FISH_VOICE 不同");
+
+  // 面板按過供應商按鈕，分鏡表有 tts；合成時沒帶 GEMINI_VOICE（Kore），算圖時帶了
+  const gemini = await folder([["第一頁。", 2]]);
+  process.env.GEMINI_VOICE = "Achird";
+  assert.equal((await attachNarration({ tts: "gemini", scenes: [{ ...page }] }, gemini)).missing.length, 0);
+  assert.equal((await attachNarration({ tts: "gemini", voice: "Achird", scenes: [{ ...page }] }, gemini)).missing.length, 1, "分鏡表寫的聲音不同才算換過");
 });

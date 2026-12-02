@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 // 口述簡報的旁白：把分鏡表裡每一頁的 narration 合成成音檔，存在分鏡表旁邊的 narration/。
 // 預設整份一次合成：每一頁都合成過（同樣的字、同樣的聲音）就不呼叫 API；有一頁改過就整份重新合成。
+// 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；預設 Gemini 的 Kore。各家的金鑰看 cuts/narrated-slides/cut.md。
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
-//   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。
+//   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。Azure 整份超過約 9 分鐘時不用加也會每頁合成。
 //   --json 說明改印成一行 { pending, report }（面板讀的；pending 是要合成幾段）。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
-import { deckTodo, dryRunReport, dryRunSummary, narrationJobs, pronounceProblems, splitDeck, spoken } from "./narration.mjs";
+import { deckTodo, dryRunReport, dryRunSummary, narrationJobs, perPageFor, pronounceProblems, splitDeck, spoken, voiceProblems } from "./narration.mjs";
 import { pickVoice, readWav, synthesize, toPcm, wav } from "./tts.mjs";
 
 async function main() {
   const args = parseArgs(process.argv.slice(2), ["dry-run", "per-page", "json"]);
-  const perPage = Boolean(args["per-page"]);
+  const asked = Boolean(args["per-page"]);
   if (!args.storyboard) {
     console.error("用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]");
     process.exit(2);
@@ -23,7 +24,8 @@ async function main() {
   const dir = path.dirname(file);
   const board = JSON.parse(await readFile(file, "utf8"));
   // 詞典寫錯時改寫出來的字不對（念法空白會把原文刪掉），合成了也要重付一次
-  const { problems } = pronounceProblems(board);
+  // 聲音名字寫錯也一樣：報價的聲音跟實際合成的對不上
+  const problems = [...pronounceProblems(board).problems, ...voiceProblems(board)];
   if (problems.length) {
     console.error(problems.join("\n"));
     process.exit(1);
@@ -31,7 +33,7 @@ async function main() {
 
   let voice;
   try {
-    voice = pickVoice(process.env);
+    voice = pickVoice(process.env, board);
   } catch (err) {
     console.error(err.message);
     process.exit(1);
@@ -41,13 +43,14 @@ async function main() {
     console.error("分鏡表裡沒有要念的旁白（slide-title、slide-points 幕的 narration）。");
     process.exit(1);
   }
-  console.log(args.json ? JSON.stringify(dryRunSummary(jobs, voice, { perPage })) : dryRunReport(jobs, voice, { perPage }));
+  console.log(args.json ? JSON.stringify(dryRunSummary(jobs, voice, { perPage: asked })) : dryRunReport(jobs, voice, { perPage: asked }));
   if (args["dry-run"]) return;
 
   const started = Date.now();
   await mkdir(path.join(dir, "narration"), { recursive: true });
   // 先寫聲音設定：loadStoryboard 照它找每一頁的音檔
   await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice }, null, 2) + "\n");
+  const perPage = perPageFor(jobs, voice, asked);
   const todo = deckTodo(jobs, { perPage });
   let n = 0;
   await synthesizePages(todo, {
