@@ -8,14 +8,14 @@ import QRCode from "qrcode";
 import { PNG } from "pngjs";
 import { expandShots, lintShots, findAnchor } from "./shots.mjs";
 import { planCamera, planCursor, planMarks, planPresses, cameraRuntime, handoffRect } from "./camera.mjs";
-import { attachNarration } from "./narration.mjs";
+import { attachNarration, isSlide } from "./narration.mjs";
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
 
 export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const STYLES_DIR = path.join(SKILL_DIR, "styles");
 
-export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "points", "outro", "stat", "page"];
+export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "points", "outro", "stat", "page", "image"];
 export const TONES = ["base", "invert", "accent"];
 export const TRANSITIONS = ["cut", "fade", "slide", "blur", "wipe", "push", "zoom", "flash", "iris", "pan"];
 export const LAYOUTS = ["right", "left", "big"];
@@ -58,7 +58,7 @@ export async function loadStyle(idOrPath) {
   return style;
 }
 
-const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+export const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
 // 讀分鏡表並檢查；錯誤訊息要讓寫分鏡表的人（或 Claude）知道改哪一幕的哪個欄位。
 // 有 shot（鏡頭模板）的幕先展開成低階分鏡；回傳的 rows 是「每一句」的起點與長度（面板、縮圖用），
@@ -92,7 +92,9 @@ export async function loadStoryboard(file) {
     if (!KINDS.includes(scene.kind)) problems.push(`${where}：kind 只能是 ${KINDS.join("、")}`);
     // 模板展開出來的半幕（例如 toggle 的切換前）可以短到 0.3 秒；自己寫的幕最短 0.5 秒
     const min = scene.shot ? 0.3 : 0.5;
-    if (!Number.isFinite(scene.seconds) || scene.seconds < min || scene.seconds > 30) problems.push(`${where}：seconds 要是 ${min} 到 30 之間的數字`);
+    // 旁白頁的長度照音檔算，講稿長的簡報頁（不能拆頁）會超過 30 秒
+    const max = isSlide(scene) ? 180 : 30;
+    if (!Number.isFinite(scene.seconds) || scene.seconds < min || scene.seconds > max) problems.push(`${where}：seconds 要是 ${min} 到 ${max} 之間的數字`);
     if (["title", "outro", "card"].includes(scene.kind) && !scene.heading) problems.push(`${where}：少了 heading`);
     if (scene.kind === "stat" && !scene.shot && !scene.count) problems.push(`${where}：少了 value（要跳動的數字）`);
     if (scene.tone && !TONES.includes(scene.tone)) problems.push(`${where}：tone 只能是 ${TONES.join("、")}`);
@@ -102,7 +104,7 @@ export async function loadStoryboard(file) {
     if (scene.kind === "phone" && scene.tags?.length > 6) problems.push(`${where}：tags 最多 6 個`);
     if (["terminal", "file"].includes(scene.kind) && !scene.lines?.length) problems.push(`${where}：少了 lines`);
     if (scene.kind === "points" && !scene.items?.length) problems.push(`${where}：少了 items`);
-    if (scene.kind === "browser" || scene.kind === "phone" || scene.kind === "page") {
+    if (["browser", "phone", "page", "image"].includes(scene.kind)) {
       const image = scene.image && path.resolve(dir, scene.image);
       if (!image || !existsSync(image)) problems.push(`${where}：找不到 image「${scene.image}」（路徑相對於分鏡表）`);
       else if (!images[scene.image]) {

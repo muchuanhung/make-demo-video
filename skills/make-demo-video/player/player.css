@@ -111,6 +111,10 @@ body[data-caption="highlight"] .caption span { background: var(--accent); color:
 .slide-pages b { display: block; height: 100%; width: 0; background: var(--accent-ink); }
 .slide-badge { position: absolute; top: 2.3rem; right: 4rem; display: flex; align-items: center; gap: 0.8rem; padding: 0.55rem 1.3rem; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--text) 30%, transparent); background: color-mix(in srgb, var(--surface) 12%, transparent); font-size: 1.05rem; font-weight: 700; letter-spacing: 0.12em; color: var(--text); }
 .scene.is-slide .caption.subs { bottom: 1.3rem; }
+/* 整頁簡報：圖片滿版；頁尾、分頁進度、右上小聲波會蓋到簡報內容，只留字幕和標章（標章改深色底才讀得到） */
+.scene.is-image > img.full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.scene.is-image .slide-foot, .scene.is-image .slide-pages, .scene.is-image .wave-small { display: none; }
+.scene.is-image .slide-badge { background: rgb(18 20 26 / 0.82); border-color: transparent; color: #fff; }
 /* 旁白字幕一律是深色底白字：壓在米白頁或滿版重點色頁上都看得清楚（不跟著 tone 換色） */
 .caption.subs { font-size: 1.2rem; font-weight: 600; }
 .caption.subs span { background: rgb(18 20 26 / 0.82); color: #fff; max-width: 46rem; }

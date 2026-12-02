@@ -185,6 +185,8 @@ const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[
   // 口述簡報：長度跟著旁白走，沒有拍數；edits 是畫面上有、面板能分開改的字
   'slide-title': { label: '標題頁', edits: ['kicker', 'heading'] },
   'slide-points': { label: '條列頁', edits: ['kicker', 'heading', 'items'] },
+  // 整頁簡報的字在圖上，heading 不畫出來，所以不給改字
+  'slide-image': { label: '整頁簡報' },
 }
 /** 口述簡報的旁白頁：跟 narration.mjs、player.js 同一條規則（shot 是 slide- 開頭） */
 const isNarrated = (shot: string) => shot.startsWith('slide-')

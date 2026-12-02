@@ -14,13 +14,13 @@ description: 把一個 repo、網址、PDF 或一段文字變成一支 demo 影�
 
 ## 開始前
 
-第一次使用時，在本 skill 的資料夾裝相依套件（之後不用再裝）：
+在本 skill 的資料夾裝相依套件（都裝好時不會重裝；更新 skill 後多了新套件時會補裝）：
 
 ```bash
-cd <本 skill 的資料夾> && [ -d node_modules ] || npm install --no-fund --no-audit
+cd <本 skill 的資料夾> && { npm ls --depth=0 >/dev/null 2>&1 || npm install --no-fund --no-audit; }
 ```
 
-需要 Node 18 以上與 Google Chrome（沒有 Chrome 時改跑 `npx playwright install chromium`）。ffmpeg 已隨套件附上，不用另外裝。
+需要 Node 22 以上與 Google Chrome（沒有 Chrome 時改跑 `npx playwright install chromium`）。ffmpeg 已隨套件附上，不用另外裝。
 
 **執行時不要修改 skill 本身**：`<skill>/` 底下的檔案（`player/`、`scripts/`、`cuts/`、`styles/`、`SKILL.md`）一律不改、不 commit，只寫輸出資料夾。影片要的效果現有的鏡頭模板或欄位做不到時，停下來告訴使用者「哪一幕、想要什麼效果、現在做不到的原因」，建議改用做得到的寫法，或到本專案開 issue；不要自己改播放器或檢查來繞過。
 
@@ -50,6 +50,7 @@ cd <本 skill 的資料夾> && [ -d node_modules ] || npm install --no-fund --no
 | GitHub 網址 | `gh repo view <owner/repo>` 與 README；沒有 gh 就用網頁抓取 |
 | 網站網址 | 網頁抓取讀文字，再截圖（見下方「網站截圖」）；抓到的只有「載入中」或空白（前端算畫面的網站）時，以截圖和錨點檔為準 |
 | PDF、文章、一段文字 | 直接讀，整理成重點 |
+| 做好的簡報（PDF 或每頁一張圖），要做成口述簡報 | 用口述簡報剪法，照它的 `cut.md`「用自己的簡報」跑 `import-deck.mjs` 轉成每頁一張圖、讀每頁的字 |
 
 **網站截圖**：操作示範剪法改截桌機版、一步一張（照它的 `cut.md`「截圖」）。其他剪法預設截手機版整頁長圖，給手機鏡頭在手機框裡捲動。挑 3–5 頁最能代表網站的頁面（首頁、每個主要作品或功能頁、文章、關於或聯絡），每頁用 `--name` 取不同檔名。網站只有一頁（單頁應用、功能都在首頁）時，截首頁一張就夠，之後每一句用同一張長圖捲到不同段落：
 
@@ -348,7 +349,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 - 低階幕別都可以加 `caption`（字幕）、`step`（上方標籤）、`tone`、`transition`（`cut`、`fade`、`slide`、`blur`、`wipe`、`push`、`zoom`、`flash`、`iris`）。
 - `focus`、`clicks` 的 `at` 是這一幕的進度（0–1），`x`、`y` 是圖片上的位置比例。
 
-**口述簡報的鏡頭模板**（`slide-title`、`slide-points`）展開成 `title`、`points` 幕，多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）。秒數、條列出現時間（`itemsAt`）、底部字幕（`subs`）、聲波（`wave`）都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；條列在旁白念到那幾個字時出現，所以 `heading`、`items` 要從旁白裡摘詞。這兩個鏡頭不套快節奏的規則，只檢查一頁最多 5 項條列。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`。
+**口述簡報的鏡頭模板**（`slide-title`、`slide-points`、`slide-image`）展開成 `title`、`points`、`image` 幕（`slide-image` 是使用者自己簡報的一頁，必填 `image`，整頁圖片放滿畫面），多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）。秒數、條列出現時間（`itemsAt`）、底部字幕（`subs`）、聲波（`wave`）都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；條列在旁白念到那幾個字時出現，所以 `heading`、`items` 要從旁白裡摘詞。這三個鏡頭不套快節奏的規則，只檢查條列頁最多 5 項，一頁最長 180 秒。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`。
 
 **操作示範的鏡頭模板**（`reveal`、`home`、`seek`、`burst`、`click`、`expand`、`focus`、`dock`）在 `scripts/walkthrough.mjs`，各自展開成下面的 `page` 幕；怎麼排、各寫哪些欄位看操作示範剪法的 `cut.md`。這些鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒），檢查是 `page` 幕自己的（運鏡、點擊、螢光筆、按按鈕）。
 

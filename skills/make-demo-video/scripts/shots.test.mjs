@@ -250,6 +250,28 @@ test("口述簡報：slide-title、slide-points 展開成 title、points 幕，�
   assert.deepEqual(lintShots({ rows, beat: 0.4 }), [], "旁白頁不套快節奏的規則（最長 3 秒、平均 1–1.8 秒）");
 });
 
+test("口述簡報：slide-image 展開成 image 幕，帶著簡報圖、旁白算好的秒數、字幕與聲波", () => {
+  const subs = [{ at: 0.4, end: 3, text: "第二季營收成長兩成。" }];
+  const wave = { at: 0.4, step: 0.05, levels: [0, 1] };
+  const { scenes, rows, problems } = expand([
+    { shot: "slide-title", heading: "第二季回顧", narration: "這是第二季回顧。", seconds: 4 },
+    { shot: "slide-image", heading: "營收", image: "deck/page-02.png", narration: "第二季營收成長兩成。", seconds: 6.2, subs, wave },
+  ]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(scenes.map((s) => [s.kind, s.seconds]), [["title", 4], ["image", 6.2]]);
+  assert.equal(scenes[1].image, "deck/page-02.png");
+  assert.deepEqual(scenes[1].subs, subs);
+  assert.deepEqual(scenes[1].wave, wave);
+  assert.equal(scenes[1].shot, "slide-image");
+  assert.deepEqual(rows[1].image, "deck/page-02.png", "面板與縮圖用 rows 的 image 找這一頁的圖");
+  assert.ok(rows.every((r) => r.narrated));
+  assert.deepEqual(lintShots({ rows, beat: 0.5 }), []);
+});
+
+test("口述簡報：slide-image 少了 image 要說", () => {
+  assert.match(expand([{ shot: "slide-image", heading: "營收", narration: "x", seconds: 3 }]).problems.join(), /少了 image/);
+});
+
 test("口述簡報：條列頁少了 items、多於 5 項都要說", () => {
   assert.match(expand([{ shot: "slide-points", heading: "本週", narration: "x", seconds: 3 }]).problems.join(), /少了 items/);
   const many = expand([{ shot: "slide-points", heading: "本週", items: ["1", "2", "3", "4", "5", "6"], narration: "x", seconds: 3 }]);

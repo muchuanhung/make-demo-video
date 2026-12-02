@@ -32,13 +32,13 @@ A cut decides how the video is edited (script shape, shot order, pacing). Cuts l
 | Answers | **What** the product has | **Who** it is | **How** to use it | **What got done** this week |
 | Looks like | A tagline opener, a phone scrolling the site to the proof for each line, quick-cut cards; counting numbers and question cuts when the material has them | One concept from start to finish, every frame morphing out of the previous one with no hard cuts; music, motion blur, and a last frame that loops back to the first | The web page fills the frame and one camera follows the cursor: result first, find it, click, zoom into the detail, end on the URL; a single hard cut on the music's downbeat | Slides with an AI voice-over: a title slide and bullet slides; each bullet appears when the narration reaches it, with captions along the bottom and a waveform that follows the voice |
 | Good for | Products and portfolios with a site to screenshot; README GIFs | Launches, talk openers, brand reels for social | Sites or tools with a clear flow (search, switch, one-click copy) | Weekly updates, project status, feature explainers for people who can't attend live |
-| Material | A website (full-page mobile screenshots) | Product name, tagline, questions users ask; screenshots optional | A website (desktop, one screenshot per step of the flow) | The points you want to cover (typed bullets) and your own `GEMINI_API_KEY` |
+| Material | A website (full-page mobile screenshots) | Product name, tagline, questions users ask; screenshots optional | A website (desktop, one screenshot per step of the flow) | The points you want to cover (typed bullets) or a finished deck (PDF), and your own `GEMINI_API_KEY` |
 | Defaults | 16:9, 15 s, 0.4 s per beat | 9:16, 15 s, 0.5 s per beat | 16:9 only, 22 s, 0.5 s per beat | 16:9 only; length follows the narration |
 | How it's built | Combines fixed shot templates | Generative: pick a concept in the pane, and Claude writes a fresh `reel.html` each time | Combines fixed shot templates | Combines fixed shot templates; the voice-over is synthesized with Gemini |
 
 Fast tour, walkthrough and narrated slides only combine fixed shot templates, so the same storyboard always renders the same video.
 
-Narrated slides use **your own Gemini API key** (the `GEMINI_API_KEY` environment variable; the key's account pays). Before synthesizing, Claude tells you how many passages and roughly how much it costs, and only calls the API after you agree. Synthesized narration is kept in the output folder's `narration/`, so re-rendering costs nothing. The whole script is synthesized in one go and split into slides so every slide sounds the same, which means editing any slide re-synthesizes the whole script. The narration text is sent to Google; with a free-tier key, what you send may be used to improve Google's products. Bullet and caption timing is estimated from character counts for now; recorded input, voice cloning and a local voice come later (#11).
+Narrated slides use **your own Gemini API key** (the `GEMINI_API_KEY` environment variable; the key's account pays). Before synthesizing, Claude tells you how many passages and roughly how much it costs, and only calls the API after you agree. Synthesized narration is kept in the output folder's `narration/`, so re-rendering costs nothing. The whole script is synthesized in one go and split into slides so every slide sounds the same, which means editing any slide re-synthesizes the whole script. The narration text is sent to Google; with a free-tier key, what you send may be used to improve Google's products. If you already have a deck, give it as an exported PDF or one image per slide: each slide becomes one page of the video, and the deck is converted and rendered on your machine only. Bullet and caption timing is estimated from character counts for now; recorded input, voice cloning and a local voice come later (#11).
 
 Walkthrough is experimental and frozen for now: it only renders 16:9, and the pane doesn't offer 9:16. It always has 8 segments, and the pane can't add or remove script lines yet; to show one more step (up to 5), add a line to `script.md` and ask Claude in the chat to re-plan from the script.
 
@@ -51,7 +51,7 @@ claude plugin marketplace add muchuanhung/make-demo-video
 claude plugin install make-demo-video@make-demo-video --scope user
 ```
 
-Sessions started after the install load it. Needs Node 18 or later and Google Chrome; ffmpeg ships with the package.
+Sessions started after the install load it. Needs Node 22 or later and Google Chrome; ffmpeg ships with the package.
 
 ### Use
 
