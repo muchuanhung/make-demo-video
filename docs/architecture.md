@@ -112,14 +112,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  sb[storyboard.json<br/>slide-title、slide-points＋narration] --> narrate
+  deck[import-deck.mjs<br/>PDF 或圖片資料夾 → deck/page-NN.png、pages.json] -.-> sb
+  sb[storyboard.json<br/>slide-title、slide-points、slide-image＋narration] --> narrate
   subgraph narrate[narrate.mjs]
     dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{使用者同意<br/>有面板：④ 按「生成配音」<br/>沒有面板：Claude 用 AskUserQuestion 問}
     ask -- 同意 --> tts[tts.mjs synthesize<br/>整份一次合成，splitDeck 切回每一頁<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證]
   end
   tts --> files[narration/雜湊.wav<br/>narration/index.json 記聲音]
   files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現、字幕照字數比例切]
-  sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points 幕]
+  sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points、image 幕]
   load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點<br/>不加程式配樂（--music 會略過）]
 ```
 
@@ -132,6 +133,7 @@ flowchart TD
 - **破音字詞典**：分鏡表的 `pronounce` 只改寫送去合成的文字（`applyPronounce`），快取鍵用改寫後的文字算，所以改詞典只會重新合成用到那個詞的頁；畫面與字幕照原文。
 - **整段合成沒有句界**：條列與字幕的時間照字數比例估（`planSlide`）。精確的逐字時間要等語音轉文字（#11 之後的 PR）。
 - **金鑰**：只從 `GEMINI_API_KEY` 讀，只放在請求標頭；費用由金鑰的帳號付。
+- **用自己的簡報**：`import-deck.mjs` 把 PDF 每頁畫成 PNG（縮放到放進 1920×1080），並取出每頁的字給 Claude 寫旁白。PDF 用 `pdfjs-dist` 在無頭瀏覽器裡畫，`page.route` 從 `node_modules` 供應 pdf.js 與字型對照表，不連外網、不上傳。每頁是 `slide-image`，展開成低階幕 `image`：圖片等比例放滿畫面，比例不同時補底色；頁尾、分頁進度、右上小聲波會蓋到簡報內容，所以不畫。
 - **面板**：分鏡表有旁白頁時，面板算縮圖後接著跑 `narrate.mjs --dry-run --json`，讀 `pending`（還要合成幾段）決定給不給按鈕，`report` 照原樣顯示在 ④；按「生成配音」送訊息給 Claude 合成，旁白都合成好之前不顯示「合成影片」。
 
 ### 生成式剪法（signature）
@@ -238,6 +240,7 @@ sequenceDiagram
 | `reel.html`、`beats.md` | Claude（招牌片） | `signature.mjs` |
 | `beats/beats.json`、`beats-sheet.png` | `signature.mjs beats` | 面板、Claude |
 | `narration/<雜湊>.wav`、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
+| `deck/page-NN.png`、`deck/pages.json` | `import-deck.mjs`（口述簡報用自己的簡報） | 分鏡表的 `image`；Claude 讀 `pages.json` 的字寫旁白 |
 | `demo.player.html` | `render.mjs` | 瀏覽器預覽，會循環播放 |
 | `demo.mp4`、`demo.gif`、`demo.html` | `render.mjs` / `signature.mjs render` | 使用者 |
 

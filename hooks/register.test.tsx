@@ -1346,6 +1346,20 @@ const DRY_TODO = JSON.stringify({
 })
 const DRY_DONE = JSON.stringify({ pending: 0, report: '語音：Gemini（gemini-3.8-flash-tts，聲音 Kore）\n2 段旁白都已經合成過，不用再付費。' })
 
+test('口述簡報：匯入的簡報頁（slide-image）在分鏡卡顯示「整頁簡報」，長度跟著旁白、一樣有「生成配音」', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_TODO }) })
+  await begin($)
+  const board = { ...NARR_BOARD, scenes: [NARR_BOARD.scenes[0], { shot: 'slide-image', heading: '營收', image: 'deck/page-02.png', narration: '本週完成首頁改版和付款修正。' }] }
+  await writeBoth($, fs, board, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /整頁簡報/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'longer-1' })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /storyboard\.json・2 幕/ }))?.text).toContain('長度跟著旁白')
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配音」，按下交給 Claude；合成完才能合成影片', async ($, on) => {
   const fs = fakeFs(on)
   let synthesized = false

@@ -302,6 +302,12 @@
         list.append(enter(item, scene.itemsAt?.[i] ?? (0.8 + i * 0.7) * k));
       });
       node.append(list);
+    } else if (kind === "image") {
+      // 整頁一張圖（使用者自己的簡報）：等比例縮進畫面，比例不同時空白處是底色，不裁切
+      node.classList.add("is-image");
+      const img = el("img", "full");
+      img.src = D.images?.[scene.image] ?? scene.image;
+      node.append(img);
     } else {
       throw new Error("不認得的幕別：" + kind);
     }

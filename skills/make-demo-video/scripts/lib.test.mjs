@@ -1,7 +1,7 @@
 // 分鏡表讀取與欄位檢查（loadStoryboard）、長圖切段、算完圖打開結果頁（openFile）的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, copyFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, copyFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +62,55 @@ test("seconds：拒絕字串秒數，避免把 2 秒和 3 秒串成 23 秒", asy
     await assert.rejects(loadStoryboard(file), /第 1 幕.*seconds 要是.*數字/);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** 口述簡報的分鏡表：每一頁一張簡報圖（slide-image），旁白還沒合成也讀得出來。 */
+async function deckBoard(images) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-deck-"));
+  await copyFile(path.join(here, "../cuts/narrated-slides/thumb.png"), path.join(dir, "page-01.png"));
+  await writeFile(path.join(dir, "notes.txt"), "不是圖");
+  const file = path.join(dir, "storyboard.json");
+  const scenes = images.map((image, i) => ({ shot: "slide-image", heading: `第 ${i + 1} 頁`, image, narration: `這是第 ${i + 1} 頁。` }));
+  await writeFile(file, JSON.stringify({ aspect: "16:9", scenes }));
+  return { file, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+test("slide-image：簡報圖嵌進分鏡表，同一張圖只嵌一次", async () => {
+  const { file, cleanup } = await deckBoard(["page-01.png", "page-01.png"]);
+  try {
+    const board = await loadStoryboard(file);
+    assert.deepEqual(board.scenes.map((s) => s.kind), ["image", "image"]);
+    assert.deepEqual(Object.keys(board.images), ["page-01.png"]);
+    assert.match(board.images["page-01.png"], /^data:image\/png;base64,/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("slide-image：圖片找不到或不是圖片時擋下，說是哪一頁", async () => {
+  const { file, cleanup } = await deckBoard(["page-01.png", "page-09.png", "notes.txt"]);
+  try {
+    await assert.rejects(loadStoryboard(file), (err) => {
+      assert.match(err.message, /第 2 幕（slide-image）：找不到 image「page-09\.png」/);
+      assert.match(err.message, /第 3 幕（slide-image）：image 只支援 png、jpg、webp、gif/);
+      return true;
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("旁白頁的長度跟著旁白走，不套一幕最多 30 秒的上限（講稿長的簡報頁）", async () => {
+  const { file, cleanup } = await deckBoard(["page-01.png"]);
+  try {
+    const board = JSON.parse(await readFile(file, "utf8"));
+    board.scenes[0].narration = "這一頁的講稿很長。".repeat(25); // 225 字，照每秒 6 字估約 38 秒
+    await writeFile(file, JSON.stringify(board));
+    const loaded = await loadStoryboard(file);
+    assert.ok(loaded.scenes[0].seconds > 30);
+  } finally {
+    await cleanup();
   }
 });
 

@@ -76,6 +76,19 @@ test("attachNarration：每一頁照旁白音檔算好秒數、條列時間、�
   assert.ok(clips[0].file.endsWith(cacheKey(VOICE, "第一頁。") + ".wav"));
 });
 
+test("attachNarration：整頁簡報（slide-image）也是旁白頁，沒有條列一樣照音檔算秒數與字幕", async () => {
+  const dir = await folder([["營收成長兩成。", 2.5]]);
+  const board = { scenes: [{ shot: "slide-image", heading: "營收", image: "deck/page-01.png", narration: "營收成長兩成。" }] };
+  const { problems, clips } = await attachNarration(board, dir);
+  assert.deepEqual(problems, []);
+  assert.equal(board.scenes[0].seconds, PAD.before + 2.5 + PAD.after);
+  assert.deepEqual(board.scenes[0].itemsAt, []);
+  assert.equal(board.scenes[0].subs[0].text, "營收成長兩成。");
+  assert.ok(board.scenes[0].wave.levels.length > 0);
+  assert.deepEqual(clips.map((c) => c.row), [0]);
+  assert.deepEqual(narrationJobs(board, dir, VOICE).map((j) => [j.rows, j.cached]), [[[0], true]]);
+});
+
 test("attachNarration：沒有合成過或改過字的頁先照字數估長度、列在 missing；少了 narration 擋下；沒有旁白頁就不管", async () => {
   const dir = await folder([["第一頁。", 2]]);
   const board = { scenes: [

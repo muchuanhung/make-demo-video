@@ -31,6 +31,8 @@ export const SHOTS = {
   // 口述簡報：秒數跟著旁白走（loadStoryboard 先讀音檔算好 seconds、itemsAt、subs），beats 用不到
   "slide-title": { label: "標題頁", beats: 8, kind: "title", tone: "accent", fx: "rise", narrated: true },
   "slide-points": { label: "條列頁", beats: 12, kind: "points", tone: "base", fx: "rise", narrated: true, needs: ["items"] },
+  // 使用者自己的簡報：一頁一張圖（import-deck.mjs 從 PDF 轉出來），整頁一起出現
+  "slide-image": { label: "整頁簡報", beats: 12, kind: "image", tone: "base", fx: "rise", narrated: true, needs: ["image"] },
   ...WALK_SHOTS,
 };
 const PHONE_SHOTS = new Set(["intro", "toggle", "feature", "content", "cta"]);
@@ -198,8 +200,8 @@ export function expandShots(board, { anchorsOf = () => null } = {}) {
 
     let out;
     if (def.narrated) {
-      out = [{ kind: def.kind, seconds, tone, transition: s.transition || (i === 0 ? "cut" : "fade"), ...common, items: s.items, itemsAt: s.itemsAt, subs: s.subs, wave: s.wave }];
-      for (const k of ["items", "itemsAt", "subs", "wave"]) if (out[0][k] === undefined) delete out[0][k];
+      out = [{ kind: def.kind, seconds, tone, transition: s.transition || (i === 0 ? "cut" : "fade"), ...common, image: s.image, items: s.items, itemsAt: s.itemsAt, subs: s.subs, wave: s.wave }];
+      for (const k of ["image", "items", "itemsAt", "subs", "wave"]) if (out[0][k] === undefined) delete out[0][k];
     } else if (s.shot === "stat") {
       const count = parseStat(s.value);
       if (s.value != null && !count) problems.push(`${where}：value「${s.value}」看不懂，寫成數字加前後綴，例如 1,534、6,000+、96.8%`);

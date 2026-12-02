@@ -88,7 +88,7 @@ export function planSlide({ narration, items = [], audioSeconds }) {
 }
 
 /** 旁白頁（口述簡報的 slide-* 模板）；面板 hooks/register.tsx 與 player.js 用同一條規則 */
-const isSlide = (s) => String(s.shot || "").startsWith("slide-");
+export const isSlide = (s) => String(s.shot || "").startsWith("slide-");
 // 只有空白的旁白當成沒寫：送給 Gemini 會失敗，權重 0 也切不出頁
 const hasNarration = (s) => String(s.narration ?? "").trim() !== "";
 const isDict = (x) => x != null && typeof x === "object" && !Array.isArray(x);
