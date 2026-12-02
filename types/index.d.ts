@@ -10,7 +10,8 @@ export type Choice = { cut: string; style: string; aspect: Aspect; seconds: numb
  * beats：用鏡頭模板、沒寫死 seconds 時的拍數（面板的 − ＋ 一次改一拍）；其他情況是 null，− ＋ 改 seconds。
  */
 /** fixedText：卡上的字是鏡頭對準的網頁上的字（操作示範），不能在面板改字 */
-export type SceneRow = { kind: string; seconds: number; label: string; beats?: number | null; fixedText?: boolean }
+/** narrated：口述簡報的頁，長度跟著旁白走，不能在面板調秒數 */
+export type SceneRow = { kind: string; seconds: number; label: string; beats?: number | null; fixedText?: boolean; narrated?: boolean }
 
 /** 分鏡自動檢查的提醒（frames.mjs 寫的 frames/lint.json）；row 是第幾幕（0 起算），null 是整支影片。 */
 export type LintNote = { row: number | null; message: string }
@@ -70,6 +71,11 @@ export type Run = {
   framesNote: string | null
   /** 按「重新選」時的原設定；確定後拿來比對改了哪些項目。 */
   pickedFrom: Choice | null
+  /**
+   * 口述簡報的旁白：面板跑 narrate.mjs --dry-run 的結果。report 是印出來的說明（費用、或沒有金鑰時怎麼申請），
+   * pending 是還要合成幾段（0 就是都合成好了；沒有金鑰、估不出來時是 null）。不是口述簡報時整個是 null。
+   */
+  narration: { pending: number | null; report: string } | null
 }
 
 declare module 'claude-code' {

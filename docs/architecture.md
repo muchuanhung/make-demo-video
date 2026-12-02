@@ -114,22 +114,25 @@ flowchart TD
 flowchart TD
   sb[storyboard.json<br/>slide-title、slide-points＋narration] --> narrate
   subgraph narrate[narrate.mjs]
-    dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{Claude 用 AskUserQuestion<br/>問過使用者}
-    ask -- 同意 --> tts[tts.mjs synthesize<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證]
+    dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{使用者同意<br/>有面板：④ 按「生成配音」<br/>沒有面板：Claude 用 AskUserQuestion 問}
+    ask -- 同意 --> tts[tts.mjs synthesize<br/>整份一次合成，splitDeck 切回每一頁<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證]
   end
   tts --> files[narration/雜湊.wav<br/>narration/index.json 記聲音]
   files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現、字幕照字數比例切]
   sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points 幕]
-  load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點、配樂壓低]
+  load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點<br/>不加程式配樂（--music 會略過）]
 ```
 
 重點：
 
-- **音檔用「供應商、模型、聲音、語氣、文字」的雜湊命名**：改一頁的字只有那一頁對不到音檔，重新合成也只合成那一頁；重新算圖不呼叫 API。
+- **音檔用「供應商、模型、聲音、語氣、文字」的雜湊命名**：改了字的頁就對不到音檔；重新算圖不呼叫 API。
+- **整份一次合成再切頁**：每頁各自呼叫 Gemini 時語速、音高都不一樣（2026-12-01 用 4 頁的範例實測：語速差 59%、音高差 3.6 個半音；整份一次合成後是 28%、2.0 個半音）。所以只要有一頁要合成，`narrate.mjs` 就把所有頁用空行接起來只呼叫一次，再由 `splitDeck` 照每頁的拍數估換頁點、在附近最長的停頓下刀；切不出來就停下、不寫音檔，由使用者決定再跑一次還是加 `--per-page` 改成每頁各自合成（自動改逐頁會付到報價的兩倍）。
 - **還沒合成也能看縮圖**：對不到音檔的頁先照字數估長度（每秒 6 字），`check.mjs`、`frames.mjs` 照樣能跑，只給提醒；`render.mjs` 才擋下。
 - **聲波**：`waveLevels` 從旁白音檔算出每 0.05 秒一格的音量（0–1），放進分鏡表；播放器照時間取值畫長條，不在瀏覽器裡分析聲音。
+- **破音字詞典**：分鏡表的 `pronounce` 只改寫送去合成的文字（`applyPronounce`），快取鍵用改寫後的文字算，所以改詞典只會重新合成用到那個詞的頁；畫面與字幕照原文。
 - **整段合成沒有句界**：條列與字幕的時間照字數比例估（`planSlide`）。精確的逐字時間要等語音轉文字（#11 之後的 PR）。
 - **金鑰**：只從 `GEMINI_API_KEY` 讀，只放在請求標頭；費用由金鑰的帳號付。
+- **面板**：分鏡表有旁白頁時，面板算縮圖後接著跑 `narrate.mjs --dry-run --json`，讀 `pending`（還要合成幾段）決定給不給按鈕，`report` 照原樣顯示在 ④；按「生成配音」送訊息給 Claude 合成，旁白都合成好之前不顯示「合成影片」。
 
 ### 生成式剪法（signature）
 
@@ -185,6 +188,7 @@ flowchart LR
 | `tool.call` 寫了 `script.md`（Write 或 `cat > … <<EOF`） | 更新 ② 腳本，順便記下輸出資料夾 |
 | `tool.call` 寫了 `storyboard.json`，或跑了 `check.mjs --storyboard` | 更新 ③ 分鏡板，並在背景跑 `frames.mjs` 重算縮圖 |
 | `tool.call` 跑了 `signature.mjs beats` | 讀 `beats/beats.json`，畫逐拍分鏡板 |
+| `tool.call` 用 node 跑 `narrate.mjs`，輸出裡有「旁白合成完成」 | 面板先把這個 Bash 呼叫改成在前景跑（逾時 600 秒；沒有背景工作跑完的事件可以接）。合成好了就重算縮圖，並重跑 `narrate.mjs --dry-run` 更新 ④ 的預估費用與「生成配音」按鈕 |
 | `tool.call` 跑了 `render.mjs` 或 `signature.mjs render`，輸出裡有「花了 N 秒」 | ④ 完成；之後再改分鏡表或 `reel.html`，面板會標成「要重新合成」 |
 | `tool.run` `show_options` / `show_concepts` | 展開 ① 的選項或 ③ 的三個概念 |
 

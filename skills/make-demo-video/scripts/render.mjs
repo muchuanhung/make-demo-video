@@ -60,9 +60,12 @@ async function main() {
 
     // 配樂與旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg
     const narrated = board.narration?.length > 0;
-    const wav = args.music || narrated ? path.join(outDir, `${name}.music.wav`) : null;
+    // 口述簡報不加程式配樂，原因在 cuts/narrated-slides/cut.md 的「旁白」（等 #10 的 AI 配樂）
+    const music = args.music && !narrated;
+    if (args.music && narrated) console.log("口述簡報不加程式合成的配樂（鼓聲會干擾旁白），只放旁白。");
+    const wav = music || narrated ? path.join(outDir, `${name}.music.wav`) : null;
     if (wav) {
-      let samples = args.music ? soundtrack(musicPlan(board)) : null;
+      let samples = music ? soundtrack(musicPlan(board)) : null;
       if (narrated) {
         const clips = await Promise.all(board.narration.map(async (c) => ({ at: c.at, ...readWav(await readFile(c.file)) })));
         samples = mixNarration({ duration: board.duration, clips, music: samples });
