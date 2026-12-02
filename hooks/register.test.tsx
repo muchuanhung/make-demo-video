@@ -1442,6 +1442,114 @@ test('口述簡報：旁白頁跟腳本同一條規則認（shot 是 slide- 開�
   await ui.unmount()
 })
 
+test('口述簡報：分鏡卡分開改小標、標題、條列，只寫分鏡表，script.md 的旁白與 narration 不動', async ($, on) => {
+  const fs = fakeFs(on)
+  const { runs } = engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_DONE }) })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  const saved = () => JSON.parse(fs.files.get('docs/demo/storyboard.json')!.text) as { scenes: Record<string, unknown>[] }
+
+  // 一句一幕的「✎ 改字」會把輸入的字寫回 script.md，口述簡報的 script.md 是旁白，不給
+  expect(await ui.find({ type: 'Button', key: 'edit-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'edit-items-0' })).toBeFalsy()
+
+  await ui.press({ key: 'edit-kicker-0' })
+  await ui.input({ key: 'edit-kicker-input-0', text: '產品組日報', kind: 'submit' })
+  await ui.press({ key: 'edit-heading-0' })
+  await ui.input({ key: 'edit-heading-input-0', text: '本日進度報告', kind: 'submit' })
+  expect(saved().scenes[0]).toMatchObject({ kicker: '產品組日報', heading: '本日進度報告', narration: '大家好，這是第 48 週的進度。' })
+
+  // 條列用「｜」分開（「／」常出現在條列裡），前後空白與空項去掉
+  await ui.press({ key: 'edit-items-1' })
+  expect((await ui.find({ type: 'Input', key: 'edit-items-input-1' }))?.props.value).toBe('首頁改版｜付款修正')
+  const before = runs.length
+  await ui.input({ key: 'edit-items-input-1', text: '首頁改版｜ iOS／Android 推播 ｜｜修好登入', kind: 'submit' })
+  expect(saved().scenes[1]?.items).toEqual(['首頁改版', 'iOS／Android 推播', '修好登入'])
+  expect(saved().scenes[1]?.narration).toBe('本週完成首頁改版和付款修正。')
+  expect(runs.slice(before).some(a => a.some(x => x.endsWith('frames.mjs')))).toBe(true)
+
+  // 標題、條列清空送出不寫檔；小標是選填，清空就拿掉
+  await ui.press({ key: 'edit-heading-1' })
+  await ui.input({ key: 'edit-heading-input-1', text: '  ', kind: 'submit' })
+  expect(saved().scenes[1]?.heading).toBe('本週完成')
+  await ui.press({ key: 'edit-kicker-0' })
+  await ui.input({ key: 'edit-kicker-input-0', text: ' ', kind: 'submit' })
+  expect('kicker' in (saved().scenes[0] ?? {})).toBe(false)
+
+  expect(fs.files.get('docs/demo/script.md')!.text).toBe(NARR_SCRIPT)
+  await ui.unmount()
+})
+
+test('口述簡報：沒列出可改欄位的旁白頁不給改字按鈕；輸入框開著時分鏡表被改掉，不退回會寫 script.md 的改字', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_DONE }) })
+  await begin($)
+  const board = { ...NARR_BOARD, scenes: [...NARR_BOARD.scenes, { shot: 'slide-image', heading: '整頁', narration: '這一頁是整張圖。' }] }
+  await writeBoth($, fs, board, NARR_SCRIPT + '3. 這一頁是整張圖。\n')
+  const ui = await $.ui.mount(PANE)
+  for (const key of ['edit-2', 'edit-kicker-2', 'edit-heading-2', 'edit-items-2']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
+  // 整頁簡報的 heading 只給面板與檢查用、不畫在畫面上，卡上不寫成「畫面：」
+  expect(await ui.find({ type: 'Text', text: /畫面：整頁/ })).toBeFalsy()
+
+  await ui.press({ key: 'edit-heading-0' })
+  expect(await ui.find({ type: 'Input', key: 'edit-heading-input-0' })).toBeTruthy()
+  // 用 Bash 改的分鏡表不經過 Write，面板不會關掉輸入框
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...board, scenes: [{ shot: 'hook', heading: '換成開場' }, ...board.scenes.slice(1)] }))
+  await $.tool.call({ tool: 'Bash', command: "sed -i '' 's/x/y/' docs/demo/storyboard.json" })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Input', key: 'edit-input-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Input', key: 'edit-heading-input-0' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('口述簡報：輸入框記得是哪一頁，分鏡表被 Bash 重排後不留在換過來的那一頁', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_DONE }) })
+  await begin($)
+  const other = { shot: 'slide-points', kicker: '02 — 下週', heading: '下週計畫', items: ['上線'], narration: '下週要上線。' }
+  const board = { ...NARR_BOARD, scenes: [...NARR_BOARD.scenes, other] }
+  await writeBoth($, fs, board, NARR_SCRIPT + '3. 下週要上線。\n')
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'edit-heading-1' })
+  expect((await ui.find({ type: 'Input', key: 'edit-heading-input-1' }))?.props.value).toBe('本週完成')
+  // 第 2、3 頁對調：第 2 頁還是條列頁，但已經是另一頁
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...board, scenes: [board.scenes[0], other, board.scenes[1]] }))
+  await $.tool.call({ tool: 'Bash', command: "sed -i '' 's/x/y/' docs/demo/storyboard.json" })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Input', key: 'edit-heading-input-1' })).toBeFalsy()
+  // 按一次就打開新的那一頁，不用先按一次關掉看不見的舊輸入框
+  await ui.press({ key: 'edit-heading-1' })
+  expect((await ui.find({ type: 'Input', key: 'edit-heading-input-1' }))?.props.value).toBe('下週計畫')
+
+  // 同一頁（旁白一樣）換成標題頁：標題頁沒有條列，條列的輸入框不留
+  await ui.press({ key: 'edit-items-1' })
+  fs.put('docs/demo/storyboard.json', JSON.stringify({ ...board, scenes: [board.scenes[0], { ...other, shot: 'slide-title' }, board.scenes[1]] }))
+  await $.tool.call({ tool: 'Bash', command: "sed -i '' 's/x/y/' docs/demo/storyboard.json" })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Input', key: 'edit-items-input-1' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('口述簡報：分鏡卡在旁白下面顯示畫面上的字，改完就更新；② 的提示說改旁白要找 Claude', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_DONE }) })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /畫面：產品組週報 · 第 48 週進度$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /畫面：本週完成 · 首頁改版、付款修正$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /在下方分鏡板編輯/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /改旁白請跟 Claude 說/ })).toBeTruthy()
+
+  await ui.press({ key: 'edit-heading-0' })
+  await ui.input({ key: 'edit-heading-input-0', text: '本日進度報告', kind: 'submit' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: /畫面：產品組週報 · 本日進度報告$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('口述簡報：改了分鏡表、還在重算縮圖與費用時，不給「合成影片」（上一輪的費用已經不準），標題寫正在估', async ($, on) => {
   const fs = fakeFs(on)
   let release: () => void = () => {}

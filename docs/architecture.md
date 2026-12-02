@@ -231,7 +231,7 @@ sequenceDiagram
 | 檔案 | 誰寫 | 誰讀 |
 |---|---|---|
 | `style.json` | Claude（① 從素材取色） | render、frames、結果頁 |
-| `script.md` | Claude（②），面板改字時也會改 | 面板、`signature.mjs beats`（檢查畫面上的字） |
+| `script.md` | Claude（②），面板改字時也會改（口述簡報的頁改小標、標題、條列時不改） | 面板、`signature.mjs beats`（檢查畫面上的字） |
 | `<name>-full.png` ＋ `<name>-full.json` | `capture.mjs` | 分鏡表的 `image`、`to`；`shots.mjs` 找錨點 |
 | `storyboard.json` | Claude（③），面板排序、刪除、改拍數時也會改 | `check.mjs`、`frames.mjs`、`render.mjs` |
 | `frames/scene-N.jpg`、`frames/lint.json` | `frames.mjs` | 面板 |

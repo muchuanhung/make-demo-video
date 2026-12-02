@@ -11,7 +11,12 @@ export type Choice = { cut: string; style: string; aspect: Aspect; seconds: numb
  */
 /** fixedText：卡上的字是鏡頭對準的網頁上的字（操作示範），不能在面板改字 */
 /** narrated：口述簡報的頁，長度跟著旁白走，不能在面板調秒數 */
-export type SceneRow = { kind: string; seconds: number; label: string; beats?: number | null; fixedText?: boolean; narrated?: boolean }
+/** slide：口述簡報的頁畫面上的字，面板分開改；script.md 是旁白，改這些字時不動它 */
+export type SceneRow = { kind: string; seconds: number; label: string; beats?: number | null; fixedText?: boolean; narrated?: boolean; slide?: SlideText }
+
+export type SlideField = 'kicker' | 'heading' | 'items'
+/** fields：這種頁畫面上有、面板能改的字（照 hooks/register.tsx 的 SHOTS） */
+export type SlideText = { fields: SlideField[]; kicker: string; heading: string; items?: string[]; narration: string }
 
 /** 分鏡自動檢查的提醒（frames.mjs 寫的 frames/lint.json）；row 是第幾幕（0 起算），null 是整支影片。 */
 export type LintNote = { row: number | null; message: string }
@@ -55,7 +60,8 @@ export type Run = {
   /** 分鏡自動檢查的提醒，顯示在對應的分鏡卡上。 */
   lint: LintNote[]
   /** 分鏡卡下方打開的輸入框：在第 index 幕後插一句、重畫第 index 幕、改第 index 句的字，或（招牌片）改第 index 拍。 */
-  openInput: { kind: 'insert' | 'redo' | 'edit' | 'beat'; index: number } | null
+  /** narration：改口述簡報的字時，記下是哪一頁；分鏡表被重排後靠它認出已經不是同一頁 */
+  openInput: { kind: 'insert' | 'redo' | 'edit' | 'beat'; index: number; field?: SlideField; narration?: string } | null
   /** 生成式剪法：Claude 呼叫 show_concepts 給的概念，等使用者在面板上挑一個。 */
   concepts: string[]
   isConceptPicking: boolean
