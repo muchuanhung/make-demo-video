@@ -91,10 +91,10 @@ test("attachNarration：沒有合成過或改過字的頁先照字數估長度�
 
   const empty = await mkdtemp(path.join(tmpdir(), "narr-"));
   assert.equal((await attachNarration({ scenes: [{ shot: "slide-title", heading: "a", narration: "x" }] }, empty)).missing.length, 1);
-  assert.deepEqual(await attachNarration({ scenes: [{ shot: "hook", heading: "a" }] }, empty), { problems: [], missing: [], clips: [] });
+  assert.deepEqual(await attachNarration({ scenes: [{ shot: "hook", heading: "a" }] }, empty), { problems: [], warnings: [], missing: [], clips: [] });
 });
 
-import { narrationJobs, dryRunReport } from "./narration.mjs";
+import { narrationJobs, dryRunReport, deckTodo } from "./narration.mjs";
 
 test("narrationJobs：只列出還沒合成的頁，已經有音檔的標成 cached；同一段字只合成一次", async () => {
   const dir = await folder([["第一頁。", 2]]);
@@ -109,15 +109,15 @@ test("narrationJobs：只列出還沒合成的頁，已經有音檔的標成 cac
   assert.ok(jobs[1].file.endsWith(cacheKey(VOICE, "第二頁。") + ".wav"));
 });
 
-test("dryRunReport：說要合成幾頁、多少字、大約多少錢、送到哪一家，免費額度的提醒", () => {
+test("dryRunReport：有一頁要合成就整份一次合成（聲音才一致），說要合成幾段、多少字、大約多少錢、送到哪一家", () => {
   const voice = { provider: "gemini", model: "gemini-3.8-flash-tts", voice: "Kore", style: "" };
   const text = dryRunReport([
     { rows: [0], text: "一二三四五六", cached: true },
     { rows: [1], text: "一二三四五六七八九十一二", cached: false },
   ], voice);
   assert.match(text, /Gemini（gemini-3\.8-flash-tts，聲音 Kore）/);
-  assert.match(text, /要合成 1 段（另外 1 段已經合成過）/);
-  assert.match(text, /12 個字，約 2 秒/);
+  assert.match(text, /要合成 2 段（整份一次合成，聲音才會一致；其中 1 段改過或還沒合成）/);
+  assert.match(text, /18 個字，約 3 秒/);
   assert.match(text, /預估不到 US\$0\.01/);
   assert.match(dryRunReport([{ rows: [0], text: "字".repeat(600), cached: false }], voice), /預估 US\$0\.02/, "600 字約 100 秒");
   assert.match(text, /送到 Google/);
@@ -159,4 +159,197 @@ test("attachNarration：合成好的頁帶著聲波資料（從旁白開始的�
   assert.equal(board.scenes[0].wave.step, 0.05);
   assert.equal(board.scenes[0].wave.levels.length, 20);
   assert.equal(board.scenes[1].wave, undefined);
+});
+
+import { applyPronounce, pronounceProblems } from "./narration.mjs";
+
+test("破音字詞典：送去合成的文字照詞典改寫；長的詞先換，換過的字不會再被換一次", () => {
+  const dict = { "重新": "蟲新", "Stripe": "史戳普", "銀行": "銀杭", "行": "形" };
+  assert.equal(applyPronounce("重新串接 Stripe，銀行的行程", dict), "蟲新串接 史戳普，銀杭的形程");
+  assert.equal(applyPronounce("沒有要換的字", dict), "沒有要換的字");
+  assert.equal(applyPronounce("a.b 與 a+b", { "a.b": "A 點 B" }), "A 點 B 與 a+b", "詞裡的符號照字面比對");
+  assert.equal(applyPronounce("原文", undefined), "原文");
+});
+
+test("破音字詞典：格式錯誤擋下；沒出現在任何旁白的詞只提醒", () => {
+  const scenes = [{ shot: "slide-title", heading: "a", narration: "重新開始" }];
+  assert.deepEqual(pronounceProblems({ scenes, pronounce: { "重新": "蟲新" } }), { problems: [], warnings: [] });
+  assert.match(pronounceProblems({ scenes, pronounce: ["重新"] }).problems[0], /pronounce 要寫成/);
+  assert.match(pronounceProblems({ scenes, pronounce: { "重新": "" } }).problems[0], /「重新」的念法是空的/);
+  assert.match(pronounceProblems({ scenes, pronounce: { "LINE Pay": "賴 Pay" } }).warnings[0].message, /「LINE Pay」沒有出現在任何一頁的旁白/);
+});
+
+test("破音字詞典：快取鍵用改寫後的文字算，改詞典會重新合成受影響的頁；字幕照原文", async () => {
+  const dir = await folder([["蟲新開始。", 2]]);
+  const board = { pronounce: { "重新": "蟲新" }, scenes: [
+    { shot: "slide-title", heading: "a", narration: "重新開始。" },
+    { shot: "slide-title", heading: "b", narration: "不受影響。" },
+  ] };
+  const jobs = narrationJobs(board, dir, VOICE);
+  assert.deepEqual(jobs.map((j) => [j.text, j.cached]), [["蟲新開始。", true], ["不受影響。", false]]);
+  const { missing } = await attachNarration(board, dir);
+  assert.deepEqual(missing.map((m) => m.row), [1], "第 1 頁照改寫後的文字找到音檔");
+  assert.equal(board.scenes[0].subs[0].text, "重新開始。");
+});
+
+import { splitDeck } from "./narration.mjs";
+
+// 假的整份旁白：每頁一段「有聲」，頁內有短停頓，頁與頁之間是長停頓
+function deck(rate, plan) {
+  const parts = [];
+  for (const [kind, sec] of plan) {
+    const n = Math.round(sec * rate);
+    const a = new Float32Array(n);
+    if (kind === "voice") for (let i = 0; i < n; i++) a[i] = 0.5 * Math.sin(i * 0.3);
+    parts.push(a);
+  }
+  const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+test("整份旁白切回每一頁：在預估換頁時間附近的長停頓下刀，頁內的短停頓不切；每頁前後只留一點靜音", () => {
+  const rate = 1000;
+  // 第 1 頁 2 秒（中間有 0.2 秒短停頓），停 0.8 秒；第 2 頁 3 秒（中間有 0.5 秒停頓），停 0.8 秒；第 3 頁 2 秒
+  const samples = deck(rate, [["voice", 1], ["gap", 0.2], ["voice", 1], ["gap", 0.8], ["voice", 1.2], ["gap", 0.5], ["voice", 1.3], ["gap", 0.8], ["voice", 2]]);
+  const pages = splitDeck(samples, rate, [2, 3, 2]);
+  assert.equal(pages.length, 3);
+  const sec = pages.map(([a, b]) => [a / rate, b / rate]);
+  assert.ok(Math.abs(sec[0][0] - 0) < 0.15 && Math.abs(sec[0][1] - 2.2) < 0.15, `第 1 頁 ${sec[0]}`);
+  assert.ok(Math.abs(sec[1][0] - 3.0) < 0.15 && Math.abs(sec[1][1] - 6.0) < 0.15, `第 2 頁 ${sec[1]}（頁內 0.5 秒的停頓不能切）`);
+  assert.ok(Math.abs(sec[2][0] - 6.8) < 0.15 && Math.abs(sec[2][1] - 8.8) < 0.15, `第 3 頁 ${sec[2]}`);
+});
+
+test("整份旁白切回每一頁：預估點附近同時有句間停頓和換頁停頓時，切在比較長的換頁停頓，不切在比較近的句間停頓", () => {
+  const rate = 1000;
+  // 第 1 頁 0–5.8 秒（4.5–4.9 秒是 0.4 秒的句間停頓，離預估的 5 秒比較近），停 0.6 秒換頁；第 2 頁 6.4–10 秒
+  const samples = deck(rate, [["voice", 4.5], ["gap", 0.4], ["voice", 0.9], ["gap", 0.6], ["voice", 3.6]]);
+  const sec = splitDeck(samples, rate, [10, 10]).map(([a, b]) => [a / rate, b / rate]);
+  assert.ok(Math.abs(sec[0][1] - 5.9) < 0.15, `第 1 頁要到 5.8 秒的句尾，實際 ${sec[0]}`);
+  assert.ok(Math.abs(sec[1][0] - 6.3) < 0.15, `第 2 頁從 6.4 秒開始，實際 ${sec[1]}`);
+});
+
+test("整份旁白切不出來（停頓不夠，或離預估位置太遠）時回傳 null，改回每頁各自合成", () => {
+  const rate = 1000;
+  assert.equal(splitDeck(deck(rate, [["voice", 5]]), rate, [1, 1]), null, "沒有停頓");
+  // 只有一個停頓、而且在很前面，但要切成兩頁、預估在中間
+  assert.equal(splitDeck(deck(rate, [["voice", 0.3], ["gap", 0.8], ["voice", 5]]), rate, [1, 1]), null);
+  assert.deepEqual(splitDeck(deck(rate, [["voice", 2]]), rate, [1]).length, 1, "只有一頁就整段");
+});
+
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const NARRATE = fileURLToPath(new URL("./narrate.mjs", import.meta.url));
+// 不給金鑰：詞典檢查沒擋下時，也會在呼叫 API 前因為沒有金鑰停下來
+const runNarrate = (args) =>
+  new Promise((resolve) => {
+    execFile("node", [NARRATE, ...args], { env: { ...process.env, GEMINI_API_KEY: "" } }, (err, stdout, stderr) =>
+      resolve({ code: err ? err.code : 0, stdout, stderr }),
+    );
+  });
+
+test("narrate.mjs：破音字詞典格式錯誤時不報價、不合成，以結束碼 1 停下來說明哪裡錯", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-cli-"));
+  const board = path.join(dir, "storyboard.json");
+  const scenes = [
+    { shot: "slide-title", heading: "a", narration: "重新開始。" },
+    { shot: "slide-points", heading: "b", items: ["x"], narration: "第二頁。" },
+  ];
+  for (const [pronounce, expected] of [
+    [{ "重新": "" }, /「重新」的念法是空的/],
+    [{ "重新": 3 }, /「重新」的念法是空的/],
+    [["重新"], /pronounce 要寫成/],
+  ]) {
+    await writeFile(board, JSON.stringify({ pronounce, scenes }));
+    for (const extra of [["--dry-run"], []]) {
+      const res = await runNarrate(["--storyboard", board, ...extra]);
+      assert.equal(res.code, 1, `${JSON.stringify(pronounce)} ${extra}`);
+      assert.match(res.stderr, expected);
+      assert.doesNotMatch(res.stdout, /要合成/, "格式錯誤時不報價");
+    }
+  }
+});
+
+import { synthesizePages } from "./narrate.mjs";
+
+// 假的合成：回傳一段 WAV，plan 照 deck() 的格式；記下送出去的字
+function fakeSynth(planFor) {
+  const calls = [];
+  const synth = async (text) => {
+    calls.push(text);
+    const samples = deck(1000, planFor(text));
+    const pcm = Buffer.alloc(samples.length * 2);
+    samples.forEach((v, i) => pcm.writeInt16LE(Math.round(v * 32767), i * 2));
+    return wav(pcm, 1000);
+  };
+  return { synth, calls };
+}
+const job = (text, cached = false) => ({ rows: [0], text, file: `/x/${text}.wav`, cached });
+
+test("synthesizePages：整份一次合成、切回每一頁，只呼叫 1 次", async () => {
+  const { synth, calls } = fakeSynth(() => [["voice", 2], ["gap", 0.8], ["voice", 2]]);
+  const saved = [];
+  await synthesizePages([job("一二三四"), job("五六七八")], { synth, save: async (j) => saved.push(j.text) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], "一二三四\n\n五六七八");
+  assert.deepEqual(saved, ["一二三四", "五六七八"]);
+});
+
+test("synthesizePages：整份合成切不出每一頁時停下來，不自動逐頁重付、不寫音檔，說明可以加 --per-page", async () => {
+  const { synth, calls } = fakeSynth(() => [["voice", 5]]);
+  const saved = [];
+  await assert.rejects(
+    synthesizePages([job("一二三四"), job("五六七八")], { synth, save: async (j) => saved.push(j.text) }),
+    /切不出每一頁[\s\S]*--per-page/,
+  );
+  assert.equal(calls.length, 1, "只付了整份那一次");
+  assert.deepEqual(saved, []);
+});
+
+test("synthesizePages --per-page：每頁各自合成，合成一頁存一頁（中途失敗時已存的頁下次不重付）", async () => {
+  let n = 0;
+  const synth = async (text) => {
+    if (++n === 2) throw new Error("額度用完");
+    return (await fakeSynth(() => [["voice", 1]]).synth(text));
+  };
+  const saved = [];
+  await assert.rejects(synthesizePages([job("一"), job("二")], { synth, save: async (j) => saved.push(j.text), perPage: true }), /額度用完/);
+  assert.deepEqual(saved, ["一"]);
+});
+
+test("--per-page 只合成還沒合成的頁，報價也照逐頁算", () => {
+  const jobs = [job("一二三四五六", true), job("一二三四五六七八九十一二")];
+  assert.deepEqual(deckTodo(jobs, { perPage: true }).map((j) => j.text), ["一二三四五六七八九十一二"]);
+  assert.equal(deckTodo(jobs).length, 2, "預設照整份");
+  const voice = { provider: "gemini", model: "m", voice: "Kore", style: "" };
+  const text = dryRunReport(jobs, voice, { perPage: true });
+  assert.match(text, /要合成 1 段（每頁各自合成，各頁的聲音可能不太一致；另外 1 段已經合成過）/);
+  assert.match(text, /12 個字/);
+});
+
+import { dryRunSummary } from "./narration.mjs";
+
+test("dryRunSummary：給面板讀的 --dry-run --json，pending 是要合成幾段，report 跟 --dry-run 印的一樣", () => {
+  const voice = { provider: "gemini", model: "m", voice: "Kore", style: "" };
+  const jobs = [job("一二三", true), job("四五六")];
+  assert.deepEqual(dryRunSummary(jobs, voice), { pending: 2, report: dryRunReport(jobs, voice) }, "有一頁要合成就整份");
+  assert.equal(dryRunSummary(jobs, voice, { perPage: true }).pending, 1);
+  assert.equal(dryRunSummary([job("一二三", true)], voice).pending, 0);
+});
+
+test("只有空白的旁白當成沒寫：不列進要合成的段落，attachNarration 擋下；詞典的原文只有空白也擋下、不拿去改寫", async () => {
+  const board = { scenes: [
+    { shot: "slide-title", heading: "a", narration: "   " },
+    { shot: "slide-points", heading: "b", items: ["x"], narration: "第二頁。" },
+  ] };
+  assert.deepEqual(narrationJobs(board, "/x", VOICE).map((j) => j.text), ["第二頁。"]);
+  const empty = await mkdtemp(path.join(tmpdir(), "narr-"));
+  assert.match((await attachNarration(board, empty)).problems[0], /第 1 幕.*少了 narration/);
+
+  const scenes = [{ shot: "slide-title", heading: "a", narration: "a b c" }];
+  assert.match(pronounceProblems({ scenes, pronounce: { " ": "空格" } }).problems[0], /原文是空的/);
+  assert.match(pronounceProblems({ scenes, pronounce: { "": "空" } }).problems[0], /原文是空的/);
+  assert.equal(applyPronounce("a b c", { " ": "空格" }), "a b c");
 });

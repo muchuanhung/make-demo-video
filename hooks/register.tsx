@@ -59,6 +59,7 @@ const FRESH: Run = {
   beatsAt: null,
   beatProblems: [],
   framesNote: null,
+  narration: null,
 }
 
 // 欄位改了就換 shape，舊版存下的值會被丟掉，不會讀到形狀不對的資料。
@@ -162,7 +163,7 @@ function parseScript(text: string): string[] {
 }
 
 /** 鏡頭模板的中文名稱與預設拍數（跟 skills/make-demo-video/scripts/shots.mjs 的 SHOTS 一致）。 */
-const SHOTS: Record<string, { label: string; beats: number }> = {
+const SHOTS: Record<string, { label: string; beats?: number }> = {
   hook: { label: '開場標語', beats: 3 },
   intro: { label: '介紹', beats: 5 },
   card: { label: '作品卡', beats: 3 },
@@ -181,7 +182,14 @@ const SHOTS: Record<string, { label: string; beats: number }> = {
   expand: { label: '展開', beats: 5 },
   focus: { label: '細節', beats: 6 },
   dock: { label: '收尾', beats: 12 },
+  // 口述簡報：長度跟著旁白走，沒有拍數
+  'slide-title': { label: '標題頁' },
+  'slide-points': { label: '條列頁' },
 }
+/** 口述簡報的旁白頁：跟 narration.mjs、player.js 同一條規則（shot 是 slide- 開頭） */
+const isNarrated = (shot: string) => shot.startsWith('slide-')
+/** 指令裡用 node 執行 narrate.mjs（cat、grep 讀它的原始碼不算） */
+const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?narrate\.mjs\b/
 
 function toRows(board: { scenes?: unknown; beat?: unknown }): SceneRow[] {
   const scenes = Array.isArray(board.scenes) ? board.scenes : []
@@ -190,8 +198,9 @@ function toRows(board: { scenes?: unknown; beat?: unknown }): SceneRow[] {
     const s = (raw ?? {}) as Record<string, unknown>
     const items = Array.isArray(s.items) ? s.items.map(plain).join('、') : ''
     const shot = typeof s.shot === 'string' ? s.shot : null
-    // 用模板時秒數多半沒寫，照拍數換算
-    const beats = shot && !Number(s.seconds) ? Number(s.beats) || SHOTS[shot]?.beats || 0 : null
+    const narrated = shot !== null && isNarrated(shot)
+    // 用模板時秒數多半沒寫，照拍數換算；口述簡報的頁跟著旁白走，不換算
+    const beats = shot && !narrated && !Number(s.seconds) ? Number(s.beats) || SHOTS[shot]?.beats || 0 : null
     const seconds = Number(s.seconds) || (beats ?? 0) * beat
     const text = plain(s.caption || s.heading || items || s.name || '')
     // 操作示範的鏡頭多半沒有字：卡上顯示它對準的網頁上的字（「切換城市」）；那是截圖上的字，不能在這裡改
@@ -203,6 +212,7 @@ function toRows(board: { scenes?: unknown; beat?: unknown }): SceneRow[] {
       label: text || targets || shots,
       beats,
       ...(text ? {} : { fixedText: true }),
+      ...(narrated ? { narrated: true } : {}),
     }
   })
 }
@@ -402,7 +412,8 @@ let boardVersion = 0
 /** Claude 改了分鏡表：舊縮圖先不畫（顯示「產生縮圖中…」），等下一輪重算完再畫。 */
 function staleFrames() {
   boardVersion++
-  return { framesAt: null, isFraming: true }
+  // 旁白費用跟縮圖一起重算：留著上一輪的 pending 0 會在重算期間給「合成影片」
+  return { framesAt: null, isFraming: true, narration: null }
 }
 function regenFrames($: $Like): Promise<void> {
   if (framing) {
@@ -479,11 +490,32 @@ async function regenFramesOnce($: $Like) {
       lint = []
     }
   }
+  const narration = r.scenes.some(s => s.narrated) ? await estimateNarration($, join(r.out, 'storyboard.json')) : null
   const now = await $.clock.now()
   // 算到一半 Claude 又改了分鏡表：這輪是舊的，不畫；改分鏡表的那個工具呼叫會再排一輪
   if (version !== boardVersion) return
   // 失敗原因另外存：refresh 每次重讀都會重設 note，放在 note 裡會被下一個工具呼叫清掉
-  await update($, run, x => ({ ...x, isFraming: false, framesAt: ok ? now : x.framesAt, lint: lint ?? x.lint, framesNote: note }))
+  await update($, run, x => ({ ...x, isFraming: false, framesAt: ok ? now : x.framesAt, lint: lint ?? x.lint, framesNote: note, narration }))
+}
+
+/**
+ * 口述簡報：跑 narrate.mjs --dry-run（不呼叫 API）看還要合成幾段、大約多少錢。
+ * 沒有金鑰時它會說怎麼申請，原樣顯示給使用者。
+ */
+async function estimateNarration($: $Like, board: string): Promise<Run['narration']> {
+  try {
+    const res = await $.process.run(
+      ['node', `${$.plugin.root}/skills/make-demo-video/scripts/narrate.mjs`, '--storyboard', board, '--dry-run', '--json'],
+      { timeoutMs: 30_000 },
+    )
+    if (res.exitCode !== 0) return { pending: null, report: (errorLine(res.stderr) ?? `結束碼 ${res.exitCode}`).trim() }
+    // 讀不懂時不能當成 0（都合成好了）：那樣會在旁白還沒合成時給「合成影片」
+    const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown }
+    if (typeof v.pending !== 'number' || typeof v.report !== 'string') throw new Error('narrate.mjs --dry-run --json 的輸出看不懂')
+    return { pending: v.pending, report: v.report.trim() }
+  } catch (err) {
+    return { pending: null, report: `估不出旁白費用：${reason(err)}` }
+  }
 }
 
 /** 這次還沒算過縮圖，或分鏡表在上次算縮圖之後又改過（例如用 sed 改、面板認不出來）。 */
@@ -816,7 +848,9 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     // 指令裡的相對路徑照「執行前」的工作目錄解析（指令裡的 cd 會留到之後）
     const base = await $.session.cwd().catch(() => cwd)
-    const ran = await next(e)
+    // 沒有「背景工作跑完」的事件：narrate.mjs 一律在前景跑，面板才等得到「旁白合成完成」
+    const runsNarrate = e.tool === 'Bash' && NARRATE_RUN.test(String((e as unknown as { command?: string }).command ?? ''))
+    const ran = await next(runsNarrate ? ({ ...e, run_in_background: false, timeout: 600_000 } as typeof e) : e)
     const r = await read($, run)
     if (!r.isActive) {
       const skill = String((e as unknown as { skill?: string }).skill ?? '')
@@ -915,9 +949,15 @@ export const register: Register = on => {
       !('deny' in ran && ran.deny) &&
       (!outNow || dirOf(resolveIn(base, editPath)) === resolveIn(base, outNow))
     if (editedBoard) await update($, run, x => ({ ...x, ...staleFrames() }))
+    // Claude 合成了旁白（口述簡報）：每頁的長度變了，縮圖、提醒與費用都要重算
+    const narrated =
+      runsNarrate &&
+      !('deny' in ran && ran.deny) &&
+      JSON.stringify((ran as { result?: unknown }).result ?? '').includes('旁白合成完成')
+    if (narrated) await update($, run, x => ({ ...x, ...staleFrames() }))
     await refresh($, adopted, adopted || (editedBoard && /"cut"/.test(String(edit.new_string ?? ''))))
     // Claude 改了分鏡表（含 Edit 工具）：重算分鏡縮圖。process.run 等待的時間不算進這個 hook 的時間預算。
-    const touchedBoard = wroteBoard || editedBoard
+    const touchedBoard = wroteBoard || editedBoard || narrated
     if (touchedBoard || styleChanged || (adopted && (await framesStale($)))) await regenFrames($)
     return ran
   }).catch(($, e, next) => next(e))
@@ -950,7 +990,8 @@ export const register: Register = on => {
     const steps = cuts.find(k => k.id === r.choice.cut)?.steps ?? null
     const hasBoard = generate ? r.beats.length > 0 : r.scenes.length > 0
     // ④ 算過之後切換了「加配樂」：要再合成一次（招牌片一定有配樂，不看開關）
-    const musicChanged = !generate && r.renderedAt !== null && r.music !== r.renderedMusic
+    // 口述簡報不給配樂開關，開關的值不算數
+    const musicChanged = !generate && !r.scenes.some(s => s.narrated) && r.renderedAt !== null && r.music !== r.renderedMusic
     // ① 在使用者指定好一切、Claude 跳過面板時，寫出腳本或分鏡表也算選好了
     const done = [
       !r.isPicking && (r.isChosen || r.script.length > 0 || hasBoard),
@@ -1239,16 +1280,22 @@ export const register: Register = on => {
                 <Text dimColor>
                   {i + 1} ・ {s.kind} ・{' '}
                 </Text>
-                {(s.beats ?? s.seconds) > durationLimits(s).min ? (
-                  <Button key={`shorter-${i}`} label="−" onPress={() => editDuration($, i, -1)} />
-                ) : null}
-                <Text>
-                  {' '}
-                  {s.seconds}s{' '}
-                </Text>
-                {(s.beats ?? s.seconds) < durationLimits(s).max ? (
-                  <Button key={`longer-${i}`} label="＋" onPress={() => editDuration($, i, 1)} />
-                ) : null}
+                {s.narrated ? (
+                  <Text dimColor>長度跟著旁白</Text>
+                ) : (
+                  <>
+                    {(s.beats ?? s.seconds) > durationLimits(s).min ? (
+                      <Button key={`shorter-${i}`} label="−" onPress={() => editDuration($, i, -1)} />
+                    ) : null}
+                    <Text>
+                      {' '}
+                      {s.seconds}s{' '}
+                    </Text>
+                    {(s.beats ?? s.seconds) < durationLimits(s).max ? (
+                      <Button key={`longer-${i}`} label="＋" onPress={() => editDuration($, i, 1)} />
+                    ) : null}
+                  </>
+                )}
               </Box>
               <Text wrap="wrap">{line}</Text>
               {r.lint
@@ -1459,7 +1506,7 @@ export const register: Register = on => {
           2,
           '分鏡板',
           hasBoard
-            ? `${join(r.out ?? '', 'storyboard.json')}・${r.scenes.length} 幕 ${Math.round(total)} 秒${r.isFraming ? '・產生縮圖中…' : ''}`
+            ? `${join(r.out ?? '', 'storyboard.json')}・${r.scenes.length} 幕${r.scenes.some(s => s.narrated) ? '・長度跟著旁白' : ` ${Math.round(total)} 秒`}${r.isFraming ? '・產生縮圖中…' : ''}`
             : '',
         )}
         {hasBoard && steps ? stepsEditor : null}
@@ -1500,10 +1547,18 @@ export const register: Register = on => {
     )
 
     // ④ 合成影片：確認分鏡板後才算
-    // 加配樂開關只給分鏡表剪法（招牌片的 signature.mjs 一定有配樂）
-    const showMusic = hasBoard && !generate && !r.isPicking
+    // 口述簡報：旁白合成完才能合成影片（還沒估完、沒有金鑰也不行）
+    const narratedBoard = !generate && r.scenes.some(s => s.narrated)
+    // 加配樂開關只給分鏡表剪法（招牌片的 signature.mjs 一定有配樂）；
+    // 口述簡報也不給，原因在 cuts/narrated-slides/cut.md 的「旁白」
+    const showMusic = hasBoard && !generate && !r.isPicking && !narratedBoard
+    const voicePending = narratedBoard ? r.narration?.pending ?? null : 0
     const canCompose =
-      hasBoard && !r.isPicking && !r.isConceptPicking && (r.renderedAt === null || r.isEdited || musicChanged)
+      hasBoard &&
+      !r.isPicking &&
+      !r.isConceptPicking &&
+      voicePending === 0 &&
+      (r.renderedAt === null || r.isEdited || musicChanged)
     const step4 = (
       <Box flexDirection="column">
         {head(
@@ -1515,8 +1570,37 @@ export const register: Register = on => {
               ? generate
                 ? '逐拍看過後按「合成影片」（約 1.5 分鐘）'
                 : '確認分鏡板後按「合成影片」'
-              : '',
+              : narratedBoard && hasBoard && voicePending !== 0
+                ? r.narration === null
+                  ? '估旁白費用中…'
+                  : voicePending === null
+                  ? '旁白還不能合成（原因見下方）'
+                  : '先按「生成配音」合成旁白，再合成影片'
+                : '',
         )}
+        {narratedBoard && hasBoard && r.narration ? (
+          <Box flexDirection="column" paddingLeft={3}>
+            {r.narration.report.split('\n').map((line, n) => (
+              <Text key={`voice-${n}`} dimColor={voicePending !== null} color={voicePending === null ? 'warning' : undefined} wrap="wrap">
+                🎙 {line}
+              </Text>
+            ))}
+            {voicePending !== null && voicePending > 0 && r.out ? (
+              <Box>
+                <Button
+                  key="narrate"
+                  label="🎙 生成配音"
+                  variant="primary"
+                  onPress={() =>
+                    ask(
+                      `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')}，不用再問`,
+                    )
+                  }
+                />
+              </Box>
+            ) : null}
+          </Box>
+        ) : null}
         {showMusic || canCompose ? (
           <Box paddingLeft={3} gap={1}>
             {showMusic ? (
@@ -1536,7 +1620,7 @@ export const register: Register = on => {
                   ask(
                     generate
                       ? '合成影片：逐拍分鏡板確認好了，照目前的 reel.html 算圖'
-                      : `合成影片：分鏡板確認好了，照目前的 storyboard.json、用風格 ${styleArg(r)} 算圖${r.music ? '，加配樂（--music）' : ''}`,
+                      : `合成影片：分鏡板確認好了，照目前的 storyboard.json、用風格 ${styleArg(r)} 算圖${r.music && !narratedBoard ? '，加配樂（--music）' : ''}`,
                   )
                 }
               />

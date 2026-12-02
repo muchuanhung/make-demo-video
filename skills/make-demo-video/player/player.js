@@ -320,6 +320,7 @@
     };
     const hasWave = scene.wave?.levels?.length > 0;
     // 口述簡報的頁：左下頁尾、右下分頁進度（一頁一段）、右上選填的標章（小聲波＋字）；都寫在分鏡表最上層
+    // slide- 開頭就是旁白頁，跟 narration.mjs 的 isSlide、面板的 isNarrated 同一條規則
     if (String(scene.shot || "").startsWith("slide-")) {
       node.classList.add("is-slide");
       if (D.footer) node.append(el("div", "slide-foot", D.footer));

@@ -129,7 +129,7 @@ export async function loadStoryboard(file) {
     scenes,
     images,
     rows: expanded.rows,
-    warnings: [...narration.missing, ...lintShots(expanded), ...cameraWarnings],
+    warnings: [...narration.missing, ...narration.warnings, ...lintShots(expanded), ...cameraWarnings],
     // 每段旁白在片中第幾秒開始（render.mjs 混音用）；narrationMissing 不是空的就不能算圖
     narration: narration.clips.map((c) => ({ file: c.file, at: round3(expanded.rows[c.row].start + c.at) })),
     narrationMissing: narration.missing,

@@ -60,6 +60,13 @@ export function wav(pcm, rate = 24000, channels = 1) {
   return Buffer.concat([head, pcm]);
 }
 
+/** -1…1 的取樣轉回 16-bit PCM（readWav 的反向）。 */
+export function toPcm(samples) {
+  const buf = Buffer.alloc(samples.length * 2);
+  samples.forEach((v, i) => buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2));
+  return buf;
+}
+
 /** 讀 16-bit PCM 的 WAV（混音用）：照區塊找 fmt 與 data，其他區塊略過；多聲道取第一聲道。 */
 export function readWav(buf) {
   let rate = 0, channels = 1, data = null;
@@ -132,7 +139,7 @@ export async function synthesize(v, text, { env = process.env, fetch = globalThi
     if (wait == null) throw new Error(`Gemini 語音合成失敗：HTTP ${res.status}：${(body?.error?.message ?? raw).slice(0, 300)}`);
     // 要等超過一分鐘通常是今天的額度用完了（免費額度太平洋時間午夜重置），不要讓人對著終端機乾等
     if (wait > MAX_WAIT) {
-      throw new Error(`Gemini 的額度用完了（HTTP ${res.status}），要等約 ${Math.ceil(wait / 60)} 分鐘才會恢復。可以晚點再跑，或到 Google AI Studio 綁帳單改用付費額度；已經合成好的段落不會重新合成。`);
+      throw new Error(`Gemini 的額度用完了（HTTP ${res.status}），要等約 ${Math.ceil(wait / 60)} 分鐘才會恢復。可以晚點再跑，或到 Google AI Studio 綁帳單改用付費額度。`);
     }
     log(`Gemini 回 HTTP ${res.status}，${wait} 秒後重試（第 ${attempt + 1} 次）`);
     await sleep(wait);

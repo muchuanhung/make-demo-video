@@ -28,7 +28,7 @@ Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF�
 
 | | 快節奏導覽 `fast-tour` | 招牌片 `signature` | 操作示範 `walkthrough` | 口述簡報 `narrated-slides` |
 |---|---|---|---|---|
-| | ![快節奏導覽](skills/make-demo-video/cuts/fast-tour/thumb.png) | ![招牌片](skills/make-demo-video/cuts/signature/thumb.png) | ![操作示範](skills/make-demo-video/cuts/walkthrough/thumb.png) | ![口述簡報](skills/make-demo-video/cuts/narrated-slides/thumb.png) |
+| | <img src="skills/make-demo-video/cuts/fast-tour/thumb.png" alt="快節奏導覽" width="140"> | <img src="skills/make-demo-video/cuts/signature/thumb.png" alt="招牌片" width="140"> | <img src="skills/make-demo-video/cuts/walkthrough/thumb.png" alt="操作示範" width="140"> | <img src="skills/make-demo-video/cuts/narrated-slides/thumb.png" alt="口述簡報" width="140"> |
 | 回答 | 這產品**有什麼** | 這產品**是誰** | 這產品**怎麼用** | 這段時間**做了什麼** |
 | 畫面 | 標語開場，手機在網站上捲到每句話的證據，作品卡快切；有數字或使用情境時加數字跳動、問句快切 | 一個概念貫穿到底，每個畫面由前一個變形而來，沒有硬切；配樂、動態模糊，首尾相接可循環 | 網頁鋪滿畫面，攝影機帶著游標走一遍：結果先上、找到、點下去、推近看細節、網址收尾；只在配樂重拍時硬切一次 | 一頁一頁的簡報配 AI 旁白：標題頁、條列頁，條列在旁白念到時出現，底部跟著字幕，聲波跟著旁白跳動 |
 | 適合 | 有網站可截圖的產品、作品集；放 README 的動圖 | 發表會、演講開場、社群上的品牌片 | 有操作流程的網站或工具（搜尋、切換、一鍵複製） | 週報、專案進度、功能說明，給沒辦法即時參加的人看 |
@@ -38,7 +38,7 @@ Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF�
 
 快節奏導覽、操作示範與口述簡報只組合固定的鏡頭模板，同一份分鏡表永遠算出同一支片。
 
-口述簡報的旁白用 Gemini 合成，**金鑰用使用者自己的**（環境變數 `GEMINI_API_KEY`，費用由金鑰的帳號付）。合成前 Claude 會先說要合成幾段、大約多少錢，問過才呼叫；合成過的段落存在輸出資料夾的 `narration/`，改一頁只重新合成那一頁，重新算圖不再付費。旁白的文字會送到 Google，用免費額度的金鑰時，送出的內容可能被用來改進 Google 的產品。條列與字幕的時間目前照字數比例估；錄音輸入、複製聲音、本機語音之後再做（#11）。
+口述簡報的旁白用 Gemini 合成，**金鑰用使用者自己的**（環境變數 `GEMINI_API_KEY`，費用由金鑰的帳號付）。合成前 Claude 會先說要合成幾段、大約多少錢，問過才呼叫；合成過的旁白存在輸出資料夾的 `narration/`，重新算圖不再付費。旁白整份一次合成再切成每一頁，各頁的聲音才一致，所以改了任何一頁都會整份重新合成。旁白的文字會送到 Google，用免費額度的金鑰時，送出的內容可能被用來改進 Google 的產品。條列與字幕的時間目前照字數比例估；錄音輸入、複製聲音、本機語音之後再做（#11）。
 
 操作示範只做 16:9，面板不會給 9:16。鏡頭固定 8 段，腳本是一句標語加 3–5 步操作：在面板上增刪或調整步驟（標語不能刪），再按「照腳本重排分鏡」，Claude 會照鏡頭順序重配，多一步就讓「點 → 展開 → 看細節」再跑一輪。
 

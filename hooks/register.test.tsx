@@ -15,6 +15,7 @@ const CUTS: Record<string, object> = {
   'pain-point': { id: 'pain-point', name: '痛點解法', suits: '先講問題再秀解法', defaults: { aspect: '9:16', seconds: 30 } },
   signature: { id: 'signature', name: '招牌片', mode: 'generate', suits: '發表會開場', defaults: { aspect: '9:16', seconds: 15 } },
   walkthrough: { id: 'walkthrough', name: '操作示範', fixedShots: true, steps: { min: 3, max: 5 }, aspects: ['16:9'], suits: '有操作流程的網站', defaults: { aspect: '16:9', seconds: 22 } },
+  'narrated-slides': { id: 'narrated-slides', name: '口述簡報', shots: ['slide-title', 'slide-points'], aspects: ['16:9'], suits: '週報', defaults: { aspect: '16:9', seconds: 60 } },
 }
 
 /** failReads：路徑符合時讀取失敗，模擬實機上讀不到檔案。 */
@@ -71,10 +72,20 @@ function fakeFs(on: On, failReads?: RegExp) {
 function engine(
   on: On,
   fs: ReturnType<typeof fakeFs>,
-  opts: { toolStdout?: string; framesExit?: number; framesStderr?: string; lint?: object[]; holdFrames?: () => Promise<void> } = {},
+  opts: {
+    toolStdout?: string | ((command: string) => string)
+    framesExit?: number
+    framesStderr?: string
+    lint?: object[]
+    holdFrames?: () => Promise<void>
+    /** narrate.mjs --dry-run 的結果（口述簡報）；沒給時當成都已經合成過 */
+    narrate?: () => { exitCode: number; stdout?: string; stderr?: string }
+  } = {},
 ) {
   const submitted: string[] = []
   const runs: string[][] = []
+  /** 面板傳給 engine 的工具呼叫（面板可能改寫過） */
+  const tools: Record<string, unknown>[] = []
   on('clock.now', () => ({ value: fs.now() }))
   on('command.register', () => ({ value: { command: 'demo-panel' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__make-demo-video__show_options' } }))
@@ -90,13 +101,20 @@ function engine(
   // 專案根目錄：shell 的 cd 不會動它
   on('session.root', () => ({ value: '/repo' }))
   on('tool.call', (_, e) => {
-    const cd = String((e as { command?: string }).command ?? '').match(/^cd\s+(\S+)\s*&&/)?.[1]
+    tools.push({ ...e })
+    const command = String((e as { command?: string }).command ?? '')
+    const cd = command.match(/^cd\s+(\S+)\s*&&/)?.[1]
     if (cd) cwd = cd.startsWith('/') ? cd : `${cwd}/${cd}`
-    return { result: { stdout: opts.toolStdout ?? '' } }
+    const stdout = typeof opts.toolStdout === 'function' ? opts.toolStdout(command) : opts.toolStdout ?? ''
+    return { result: { stdout } }
   })
   on('process.run', async (_, e) => {
     const argv = [...e.argv]
     runs.push(argv)
+    if (argv.some(a => a.endsWith('narrate.mjs'))) {
+      const n = opts.narrate?.() ?? { exitCode: 0, stdout: JSON.stringify({ pending: 0, report: '1 段旁白都已經合成過，不用再付費。' }) }
+      return { value: { exitCode: n.exitCode, stdout: n.stdout ?? '', stderr: n.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     // 模擬 frames.mjs 跑很久：等測試放行才「產生」縮圖
     if (opts.holdFrames && argv.some(a => a.endsWith('frames.mjs'))) await opts.holdFrames()
     const exitCode = opts.framesExit ?? 0
@@ -111,7 +129,7 @@ function engine(
       value: { exitCode, stdout: '', stderr: exitCode ? opts.framesStderr ?? 'Error: 找不到風格「nope」' : '', isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
-  return { submitted, runs }
+  return { submitted, runs, tools }
 }
 
 const PANE = {
@@ -1308,5 +1326,146 @@ test('① 的「確定」連按只送出一則訊息', async ($, on) => {
   expect(submitted.at(-1)).toMatch(/^① 選好了：/)
   await ui.redraw()
   expect(await ui.find({ type: 'Button', key: 'confirm' })).toBeFalsy()
+  await ui.unmount()
+})
+
+const NARR_BOARD = {
+  cut: 'narrated-slides',
+  aspect: '16:9',
+  beat: 0.5,
+  scenes: [
+    { shot: 'slide-title', kicker: '產品組週報', heading: '第 48 週進度', narration: '大家好，這是第 48 週的進度。' },
+    { shot: 'slide-points', heading: '本週完成', items: ['首頁改版', '付款修正'], narration: '本週完成首頁改版和付款修正。' },
+  ],
+}
+const NARR_SCRIPT = '1. 大家好，這是第 48 週的進度。\n2. 本週完成首頁改版和付款修正。\n'
+// narrate.mjs --dry-run --json 的輸出：面板讀 pending，report 照原樣顯示（措辭改了面板不受影響）
+const DRY_TODO = JSON.stringify({
+  pending: 2,
+  report: '語音：Gemini（gemini-3.8-flash-tts，聲音 Kore）\n要合成 2 段（整份一次合成，聲音才會一致）：26 個字，約 4.3 秒的語音，預估不到 US$0.01（照 Gemini 的公開價格估，只當參考；費用由金鑰的帳號付）。\n旁白的文字會送到 Google 的 Gemini API。',
+})
+const DRY_DONE = JSON.stringify({ pending: 0, report: '語音：Gemini（gemini-3.8-flash-tts，聲音 Kore）\n2 段旁白都已經合成過，不用再付費。' })
+
+test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配音」，按下交給 Claude；合成完才能合成影片', async ($, on) => {
+  const fs = fakeFs(on)
+  let synthesized = false
+  // Claude 的 Bash 輸出：前景跑完 narrate.mjs 才印「旁白合成完成」；背景執行只回工作編號
+  const toolStdout = (command: string) =>
+    /run-in-bg/.test(command) ? 'Command running in background with ID: b1' : /narrate\.mjs/.test(command) && !/--dry-run$/.test(command) ? '旁白合成完成：2 段，花了 6 秒。' : ''
+  const { submitted, runs, tools } = engine(on, fs, { toolStdout, narrate: () => ({ exitCode: 0, stdout: synthesized ? DRY_DONE : DRY_TODO }) })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+
+  // 面板自己估費用（--dry-run，不呼叫 API）
+  expect(runs.some(a => a.some(x => x.endsWith('narrate.mjs')) && a.includes('--dry-run') && a.includes('--json'))).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /要合成 2 段/ }))?.text).toContain('預估不到 US$0.01')
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+  // 旁白頁的長度跟著旁白走：不給 − ＋
+  expect(await ui.find({ type: 'Button', key: 'longer-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /跟著旁白/ })).toBeTruthy()
+  // 分鏡板標題：旁白頁的秒數算圖時才照音檔算，不顯示加總出來的「0 秒」
+  expect((await ui.find({ type: 'Text', text: /storyboard\.json・2 幕/ }))?.text).toContain('2 幕・長度跟著旁白')
+  expect(await ui.find({ type: 'Text', text: /2 幕 0 秒/ })).toBeFalsy()
+  // 程式合成的配樂（每拍一個大鼓）會干擾旁白：口述簡報不給「加配樂」
+  expect(await ui.find({ type: 'Button', key: 'music' })).toBeFalsy()
+
+  await ui.press({ key: 'narrate' })
+  expect(submitted.at(-1)).toMatch(/^生成配音：使用者在面板上看過預估費用.*2 段.*narrate\.mjs --storyboard .*docs\/demo\/storyboard\.json/)
+
+  // 沒有「背景工作跑完」的事件，面板只能等這次工具呼叫的結果：narrate.mjs 一律改成在前景跑，逾時拉到 600 秒
+  const framesSince = (n: number) => runs.slice(n).some(a => a.some(x => x.endsWith('frames.mjs')))
+  synthesized = true
+  const before = runs.length
+  await $.tool.call({ tool: 'Bash', command: 'node /x/skills/make-demo-video/scripts/narrate.mjs --storyboard docs/demo/storyboard.json', run_in_background: true })
+  expect(tools.at(-1)).toMatchObject({ run_in_background: false, timeout: 600_000 })
+  await ui.redraw()
+  expect(framesSince(before)).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeTruthy()
+
+  // 只有輸出寫「旁白合成完成」才算合成好：讀檔、--dry-run、沒跑完（背景工作編號）都不重算縮圖
+  for (const command of [
+    'cat /x/skills/make-demo-video/scripts/narrate.mjs',
+    'grep -n splitDeck narrate.mjs',
+    'node narrate.mjs --storyboard docs/demo/storyboard.json --dry-run',
+    'node narrate.mjs --storyboard docs/demo/storyboard.json # run-in-bg',
+  ]) {
+    const n = runs.length
+    await $.tool.call({ tool: 'Bash', command })
+    expect(framesSince(n)).toBe(false)
+  }
+  // 先估再合成寫在同一行時，照輸出判斷
+  const chained = runs.length
+  await $.tool.call({ tool: 'Bash', command: 'node narrate.mjs --storyboard s.json --dry-run && node narrate.mjs --storyboard docs/demo/storyboard.json' })
+  expect(framesSince(chained)).toBe(true)
+  await ui.unmount()
+})
+
+test('口述簡報：沒有 GEMINI_API_KEY 時顯示怎麼申請，不給生成配音、也不能合成影片；其他剪法不估旁白費用', async ($, on) => {
+  const fs = fakeFs(on)
+  const { runs } = engine(on, fs, { narrate: () => ({ exitCode: 1, stderr: '沒有 GEMINI_API_KEY：到 Google AI Studio（aistudio.google.com）的 API keys 頁申請' }) })
+  await begin($)
+  await writeBoth($, fs)
+  expect(runs.some(a => a.some(x => x.endsWith('narrate.mjs')))).toBe(false)
+
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /沒有 GEMINI_API_KEY/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('口述簡報：看不懂 narrate.mjs --dry-run --json 的輸出時當成還不能合成，不當成都合成好了', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: '要合成 2 段：26 個字（舊版沒有 --json 時印的說明）' }) })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /估不出旁白費用/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('口述簡報：旁白頁跟腳本同一條規則認（shot 是 slide- 開頭），之後新增的 slide 模板也長度跟著旁白、會估旁白費用', async ($, on) => {
+  const fs = fakeFs(on)
+  const { runs } = engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_TODO }) })
+  await begin($)
+  const board = { ...NARR_BOARD, scenes: [{ shot: 'slide-image', heading: '新模板', narration: '這一頁是之後才加的模板。' }] }
+  await writeBoth($, fs, board, '1. 這一頁是之後才加的模板。\n')
+  const ui = await $.ui.mount(PANE)
+  expect(runs.some(a => a.some(x => x.endsWith('narrate.mjs')))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'longer-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /跟著旁白/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('口述簡報：改了分鏡表、還在重算縮圖與費用時，不給「合成影片」（上一輪的費用已經不準），標題寫正在估', async ($, on) => {
+  const fs = fakeFs(on)
+  let release: () => void = () => {}
+  let holding = false
+  engine(on, fs, {
+    narrate: () => ({ exitCode: 0, stdout: DRY_DONE }),
+    holdFrames: () => (holding ? new Promise<void>(resolve => (release = resolve)) : Promise.resolve()),
+  })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeTruthy()
+
+  // Claude 改了一頁的旁白，frames.mjs 還在跑
+  holding = true
+  const board = { ...NARR_BOARD, scenes: [{ ...NARR_BOARD.scenes[0], narration: '大家好，改過的開場。' }, NARR_BOARD.scenes[1]] }
+  fs.put('docs/demo/storyboard.json', JSON.stringify(board))
+  const editing = $.tool.call({ tool: 'Edit', file_path: 'docs/demo/storyboard.json', old_string: 'x', new_string: 'y' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /估旁白費用中/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /原因見下方/ })).toBeFalsy()
+  release()
+  await editing
   await ui.unmount()
 })
