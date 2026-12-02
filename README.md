@@ -28,7 +28,7 @@ Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF�
 
 | | 快節奏導覽 `fast-tour` | 招牌片 `signature` | 操作示範 `walkthrough` | 口述簡報 `narrated-slides` |
 |---|---|---|---|---|
-| | <img src="skills/make-demo-video/cuts/fast-tour/thumb.png" alt="快節奏導覽" width="140"> | <img src="skills/make-demo-video/cuts/signature/thumb.png" alt="招牌片" width="140"> | <img src="skills/make-demo-video/cuts/walkthrough/thumb.png" alt="操作示範" width="140"> | <img src="skills/make-demo-video/cuts/narrated-slides/thumb.png" alt="口述簡報" width="140"> |
+| | <div align="center"><img src="skills/make-demo-video/cuts/fast-tour/thumb.png" alt="快節奏導覽" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/signature/thumb.png" alt="招牌片" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/walkthrough/thumb.png" alt="操作示範" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/narrated-slides/thumb.png" alt="口述簡報" width="120"></div> |
 | 回答 | 這產品**有什麼** | 這產品**是誰** | 這產品**怎麼用** | 這段時間**做了什麼** |
 | 畫面 | 標語開場，手機在網站上捲到每句話的證據，作品卡快切；有數字或使用情境時加數字跳動、問句快切 | 一個概念貫穿到底，每個畫面由前一個變形而來，沒有硬切；配樂、動態模糊，首尾相接可循環 | 網頁鋪滿畫面，攝影機帶著游標走一遍：結果先上、找到、點下去、推近看細節、網址收尾；只在配樂重拍時硬切一次 | 一頁一頁的簡報配 AI 旁白：標題頁、條列頁，條列在旁白念到時出現，底部跟著字幕，聲波跟著旁白跳動 |
 | 適合 | 有網站可截圖的產品、作品集；放 README 的動圖 | 發表會、演講開場、社群上的品牌片 | 有操作流程的網站或工具（搜尋、切換、一鍵複製） | 週報、專案進度、功能說明，給沒辦法即時參加的人看 |
