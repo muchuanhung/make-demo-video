@@ -7,8 +7,7 @@
   "needs": "使用者打的條列或一段文字（要講的幾件事），或做好的簡報（PDF 或每頁一張圖）；以及 GEMINI_API_KEY",
   "defaults": {
     "aspect": "16:9",
-    "seconds": 60,
-    "beat": 0.5
+    "seconds": 60
   },
   "aspects": ["16:9"],
   "shots": ["slide-title", "slide-points", "slide-image"]
