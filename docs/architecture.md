@@ -251,7 +251,7 @@ sequenceDiagram
 
 1. 開一個資料夾 `skills/make-demo-video/cuts/<id>/`。
 2. 寫 `meta.json`：
-   - 必填：`id`（跟資料夾同名）、`version`、`name`、`description`、`suits`、`needs`、`defaults`（`aspect`、`seconds`、`beat`）、`shots`。
+   - 必填：`id`（跟資料夾同名）、`version`、`name`、`description`、`suits`、`needs`、`defaults`（`aspect`、`seconds`、`beat`；分鏡表沒寫 `beat` 時用這裡的 `defaults.beat`，招牌片的則是 `SIGNATURE.beat` 的建議值；不排拍數的口述簡報不寫 `beat`）、`shots`。`defaults` 要跟 README 中英文剪法表的「預設」列一致，`panel-lists.test.mjs` 會對照。
    - 選填：`fixedShots: true`（鏡頭段數固定）、`steps`（`fixedShots` 剪法的操作步數上下限，`script.md` 第 1 句是標語）、`aspects`（只做得出某些比例時才寫）。
    - `shots` 只能列 `shots.mjs` 的 `SHOTS` 或 `walkthrough.mjs` 的 `WALK_SHOTS` 裡已有的模板。
 3. 寫 `cut.md` 給 Claude 讀，至少要有「## 腳本」「## 鏡頭順序」「## 拍數」三節；生成式剪法則是「## 腳本」「## 概念」「## 逐拍」「## 檢查與修改」。

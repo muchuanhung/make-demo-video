@@ -52,3 +52,35 @@ test("面板的 CUT_ORDER 跟 README、README.en 剪法表表頭的順序一樣�
 test("面板的 DEFAULT_BEAT 跟 shots.mjs 的 DEFAULT_BEAT 一樣", { skip }, () => {
   assert.equal(Number(panel.match(/const DEFAULT_BEAT = ([\d.]+)/)?.[1]), DEFAULT_BEAT);
 });
+
+test("README、README.en 剪法表的「預設」列跟各剪法 meta.json 的 defaults 一樣（比例、秒數、一拍幾秒）", { skip }, () => {
+  // 預設列：| 預設 | 16:9、15 秒、一拍 0.4 秒 | … | 只做 16:9；長度跟著旁白走 |；欄位順序照表頭的剪法 id
+  const rows = [
+    ["README.md", "| 預設 |", /一拍 ([\d.]+) 秒/, /(\d+) 秒/],
+    ["README.en.md", "| Defaults |", /([\d.]+) s per beat/, /(\d+) s\b/],
+  ];
+  for (const [file, label, beatRe, secondsRe] of rows) {
+    const lines = readFileSync(new URL(file, repo), "utf8").split("\n");
+    const head = lines.find((line) => line.startsWith("| |") && line.includes("`fast-tour`"));
+    const row = lines.find((line) => line.startsWith(label));
+    assert.ok(head && row, `${file} 找不到剪法表的表頭列或「${label}」列`);
+    const ids = [...head.matchAll(/`([a-z-]+)`/g)].map((m) => m[1]);
+    const cells = row.split("|").slice(2, -1).map((c) => c.trim());
+    assert.equal(cells.length, ids.length, `${file} 的「${label}」列欄數跟表頭不一樣`);
+    ids.forEach((id, i) => {
+      const meta = JSON.parse(readFileSync(new URL(`skills/make-demo-video/cuts/${id}/meta.json`, repo), "utf8"));
+      const d = meta.defaults ?? {};
+      const cell = cells[i];
+      const where = `${file} 剪法表「${label.slice(2, -2)}」列的 ${id}（${cell}）跟 cuts/${id}/meta.json`;
+      assert.equal(cell.match(/16:9|9:16/)?.[0], d.aspect, `${where}：比例不一樣`);
+      // 「只做 16:9」對 meta.json 的 aspects 只列一種比例
+      assert.equal(/只做|only/.test(cell), meta.aspects?.length === 1, `${where}：「只做」跟 aspects 對不上`);
+      // 一拍幾秒只寫在要排拍數的剪法；口述簡報長度跟著旁白走，README 和 meta.json 都不寫
+      const beat = cell.match(beatRe)?.[1];
+      assert.equal(beat === undefined ? undefined : Number(beat), d.beat, `${where}：一拍幾秒不一樣`);
+      // 秒數：排拍數的剪法一定要寫；口述簡報（沒有 beat）寫的是「長度跟著旁白走」，不比
+      const seconds = cell.replace(beatRe, "").match(secondsRe)?.[1];
+      if (d.beat !== undefined) assert.equal(seconds === undefined ? undefined : Number(seconds), d.seconds, `${where}：秒數不一樣`);
+    });
+  }
+});

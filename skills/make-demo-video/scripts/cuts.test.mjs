@@ -29,8 +29,10 @@ for (const id of ids) {
     assert.ok(Number.isInteger(meta.version) && meta.version > 0, "version 要是正整數");
     assert.ok([undefined, "generate"].includes(meta.mode), "mode 只能不寫或是 generate");
     assert.ok([undefined, true].includes(meta.fixedShots), "fixedShots 只能不寫或是 true");
-    // 分鏡表沒寫 beat 時用這個值（loadStoryboard 照 cut 讀）；招牌片不走分鏡表，它的值只是 reel.html 裡 SIGNATURE.beat 的建議
-    assert.ok(Number.isFinite(meta.defaults?.beat) && meta.defaults.beat > 0, "defaults.beat 要是大於 0 的數字");
+    // 分鏡表沒寫 beat 時用這個值（loadStoryboard 照 cut 讀）；招牌片不走分鏡表，它的值只是 reel.html 裡 SIGNATURE.beat 的建議。
+    // 不排拍數的剪法（口述簡報）不寫；有沒有寫跟 README 剪法表對不對得上，由 panel-lists.test.mjs 檢查
+    const beat = meta.defaults?.beat;
+    assert.ok(beat === undefined || (Number.isFinite(beat) && beat > 0), "defaults.beat 不寫，或是大於 0 的數字");
     if (meta.steps !== undefined) {
       const { min, max } = meta.steps;
       assert.ok(meta.fixedShots === true, "steps 只給 fixedShots 的剪法用");
