@@ -26,6 +26,15 @@ test("節拍：沒寫秒數時用模板的預設拍數 × beat；寫了 beats �
   assert.equal(scenes[1].seconds, 1.2);
 });
 
+test("節拍：beat 省略時用預設，明寫時必須是大於 0 的有限數字", () => {
+  const scenes = [{ shot: "hook", heading: "開場" }];
+  assert.equal(expandShots({ scenes }).scenes[0].seconds, 1.2);
+  assert.equal(expandShots({ scenes, beat: 0.5 }).scenes[0].seconds, 1.5);
+  for (const beat of [0, -0.4, "0.4", null, Infinity]) {
+    assert.match(expandShots({ scenes, beat }).problems[0] || "", /beat 要是大於 0 的有限數字/);
+  }
+});
+
 test("轉場預設：開場後 push、手機後的作品卡 zoom、作品卡接作品卡 flash、結尾 iris", () => {
   const { scenes } = expand([
     { shot: "hook", heading: "把想法做成真的。" },

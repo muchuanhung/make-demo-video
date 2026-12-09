@@ -125,8 +125,12 @@ function textFullIn(scene, fx, transition) {
  * @returns { scenes, rows, problems }：scenes 是低階分鏡（每一幕帶 row＝原本第幾句），rows 是每一句的起點與長度
  */
 export function expandShots(board, { anchorsOf = () => null } = {}) {
-  const beat = board.beat || 0.4;
   const problems = [];
+  let beat = board.beat === undefined ? 0.4 : board.beat;
+  if (!Number.isFinite(beat) || beat <= 0) {
+    problems.push("beat 要是大於 0 的有限數字（一拍幾秒）");
+    beat = 0.4; // 繼續收集其他分鏡問題；loadStoryboard 會拒絕這份分鏡。
+  }
   const scenes = [];
   const rows = [];
   let start = 0;
