@@ -30,7 +30,7 @@ test("面板的 PROVIDERS 跟 tts.mjs 的 PROVIDERS 一樣：供應商與聲音�
   assert.deepEqual(fromPanel, fromSkill);
 });
 
-test("面板的 CUT_ORDER 跟 README、README.en 剪法表表頭的順序一樣，cuts/ 底下每一包都在裡面", { skip }, () => {
+test("面板的 CUT_ORDER 跟 README、README.zh-TW 剪法表表頭的順序一樣，cuts/ 底下每一包都在裡面", { skip }, () => {
   const defaultCut = panel.match(/const DEFAULT_CUT = '([^']+)'/)?.[1];
   const order = block("CUT_ORDER")
     .slice(block("CUT_ORDER").indexOf("[") + 1, -1)
@@ -43,8 +43,8 @@ test("面板的 CUT_ORDER 跟 README、README.en 剪法表表頭的順序一樣�
     assert.ok(head, `${file} 找不到剪法表的表頭列`);
     return [...head.matchAll(/`([a-z-]+)`/g)].map((m) => m[1]);
   };
+  assert.deepEqual(tableOrder("README.zh-TW.md"), order, "README.zh-TW.md");
   assert.deepEqual(tableOrder("README.md"), order, "README.md");
-  assert.deepEqual(tableOrder("README.en.md"), order, "README.en.md");
   const cuts = readdirSync(new URL("skills/make-demo-video/cuts/", repo), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   assert.deepEqual([...cuts].sort(), [...order].sort(), "cuts/ 底下的剪法包");
 });
@@ -53,11 +53,11 @@ test("面板的 DEFAULT_BEAT 跟 shots.mjs 的 DEFAULT_BEAT 一樣", { skip }, (
   assert.equal(Number(panel.match(/const DEFAULT_BEAT = ([\d.]+)/)?.[1]), DEFAULT_BEAT);
 });
 
-test("README、README.en 剪法表的「預設」列跟各剪法 meta.json 的 defaults 一樣（比例、秒數、一拍幾秒）", { skip }, () => {
+test("README、README.zh-TW 剪法表的「預設」列跟各剪法 meta.json 的 defaults 一樣（比例、秒數、一拍幾秒）", { skip }, () => {
   // 預設列：| 預設 | 16:9、15 秒、一拍 0.4 秒 | … | 只做 16:9；長度跟著旁白走 |；欄位順序照表頭的剪法 id
   const rows = [
-    ["README.md", "| 預設 |", /一拍 ([\d.]+) 秒/, /(\d+) 秒/],
-    ["README.en.md", "| Defaults |", /([\d.]+) s per beat/, /(\d+) s\b/],
+    ["README.zh-TW.md", "| 預設 |", /一拍 ([\d.]+) 秒/, /(\d+) 秒/],
+    ["README.md", "| Defaults |", /([\d.]+) s per beat/, /(\d+) s\b/],
   ];
   for (const [file, label, beatRe, secondsRe] of rows) {
     const lines = readFileSync(new URL(file, repo), "utf8").split("\n");
