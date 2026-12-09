@@ -200,8 +200,9 @@ const DEFAULT_BEAT = 0.4
 
 function toRows(board: { scenes?: unknown; beat?: unknown; cut?: unknown }): SceneRow[] {
   const scenes = Array.isArray(board.scenes) ? board.scenes : []
-  // 跟 loadStoryboard 同一條規則：沒寫 beat 時照剪法 meta.json 的 defaults.beat
-  const beat = Number(board.beat) || cuts.find(k => k.id === board.cut)?.defaults.beat || DEFAULT_BEAT
+  // 沒寫 beat 時照剪法 meta.json 的 defaults.beat（跟 loadStoryboard 一樣）；寫錯的值（null、0、字串）也先用預設值顯示，錯誤由 check.mjs 報
+  const beat =
+    typeof board.beat === 'number' && board.beat > 0 ? board.beat : (cuts.find(k => k.id === board.cut)?.defaults.beat ?? DEFAULT_BEAT)
   return scenes.map(raw => {
     const s = (raw ?? {}) as Record<string, unknown>
     const items = Array.isArray(s.items) ? s.items.map(plain).join('、') : ''

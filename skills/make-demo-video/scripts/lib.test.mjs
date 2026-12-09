@@ -129,7 +129,8 @@ test("beat：沒寫時照剪法 meta.json 的 defaults.beat，沒有剪法時用
     assert.equal(walk.beat, 0.5);
     assert.equal(walk.duration, 1.5); // hook 3 拍 × 0.5
     assert.equal((await load({ cut: "walkthrough", beat: 0.4 })).beat, 0.4);
-    assert.equal((await load({ cut: "不存在的剪法" })).beat, 0.4);
+    assert.equal((await load({ cut: "no-such-cut" })).beat, 0.4); // 名字合法、但 cuts/ 底下沒有這包
+    assert.equal((await load({ cut: "../walkthrough" })).beat, 0.4); // 不讀剪法資料夾以外的檔案
     await assert.rejects(load({ cut: "walkthrough", beat: null }), /beat 要是大於 0 的有限數字.*現在是 null/);
   } finally {
     await rm(dir, { recursive: true, force: true });
