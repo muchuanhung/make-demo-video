@@ -114,6 +114,28 @@ test("旁白頁的長度跟著旁白走，不套一幕最多 30 秒的上限（�
   }
 });
 
+test("beat：沒寫時照剪法 meta.json 的 defaults.beat，沒有剪法時用 0.4；寫了就照寫的", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-beat-"));
+  const file = path.join(dir, "storyboard.json");
+  const scenes = [{ shot: "hook", heading: "開場" }];
+  const load = async (extra) => {
+    await writeFile(file, JSON.stringify({ scenes, ...extra }));
+    return loadStoryboard(file);
+  };
+  try {
+    assert.equal((await load({})).beat, 0.4);
+    assert.equal((await load({ cut: "fast-tour" })).beat, 0.4);
+    const walk = await load({ cut: "walkthrough" });
+    assert.equal(walk.beat, 0.5);
+    assert.equal(walk.duration, 1.5); // hook 3 拍 × 0.5
+    assert.equal((await load({ cut: "walkthrough", beat: 0.4 })).beat, 0.4);
+    assert.equal((await load({ cut: "不存在的剪法" })).beat, 0.4);
+    await assert.rejects(load({ cut: "walkthrough", beat: null }), /beat 要是大於 0 的有限數字.*現在是 null/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("fullPageSlices：長圖在瀏覽器的單張上限內就一次截完", () => {
   assert.deepEqual(fullPageSlices(5821, 1), [{ y: 0, height: 5821 }]);
   assert.deepEqual(fullPageSlices(8000, 2), [{ y: 0, height: 8000 }]);

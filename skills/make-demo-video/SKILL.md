@@ -330,7 +330,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 }
 ```
 
-- `aspect`：`16:9`（預設）、`9:16`（直式短影音）、`1:1`。`beat`：一拍幾秒，預設 0.4。
+- `aspect`：`16:9`（預設）、`9:16`（直式短影音）、`1:1`。`beat`：一拍幾秒，不寫時照 `cut` 那包剪法 `meta.json` 的 `defaults.beat`（沒寫 `cut` 時 0.4）；寫了就要是大於 0 的數字，`null`、字串都會擋下。
 - 每一幕寫 `shot` 與模板要的欄位（見 ③ 的表）；`beats` 或 `seconds` 不寫就用模板預設。
 - `image`、`after` 的路徑相對於分鏡表所在的資料夾，用 capture.mjs 產生的檔名（`.png`；範例轉成 `.jpg` 只是為了讓 repo 小一點）；旁邊同名的 `.json` 是錨點檔。
 

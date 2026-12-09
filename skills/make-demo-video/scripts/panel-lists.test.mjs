@@ -1,9 +1,10 @@
-// 面板（hooks/register.tsx）不 import skill 的腳本，供應商清單與剪法卡順序另寫一份；這裡讀面板原始碼對照，改一邊另一邊會紅。
+// 面板（hooks/register.tsx）不 import skill 的腳本，供應商清單、剪法卡順序與預設一拍幾秒另寫一份；這裡讀面板原始碼對照，改一邊另一邊會紅。
 // skill 單獨安裝、旁邊沒有 hooks/ 時略過。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { PROVIDERS } from "./tts.mjs";
+import { DEFAULT_BEAT } from "./shots.mjs";
 
 const repo = new URL("../../../", import.meta.url);
 const panelFile = new URL("hooks/register.tsx", repo);
@@ -46,4 +47,8 @@ test("面板的 CUT_ORDER 跟 README、README.en 剪法表表頭的順序一樣�
   assert.deepEqual(tableOrder("README.en.md"), order, "README.en.md");
   const cuts = readdirSync(new URL("skills/make-demo-video/cuts/", repo), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   assert.deepEqual([...cuts].sort(), [...order].sort(), "cuts/ 底下的剪法包");
+});
+
+test("面板的 DEFAULT_BEAT 跟 shots.mjs 的 DEFAULT_BEAT 一樣", { skip }, () => {
+  assert.equal(Number(panel.match(/const DEFAULT_BEAT = ([\d.]+)/)?.[1]), DEFAULT_BEAT);
 });
