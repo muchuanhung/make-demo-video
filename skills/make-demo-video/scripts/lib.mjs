@@ -6,7 +6,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { chromium } from "playwright-core";
 import QRCode from "qrcode";
 import { PNG } from "pngjs";
-import { expandShots, lintShots, findAnchor, DEFAULT_BEAT } from "./shots.mjs";
+import { expandShots, lintShots, findAnchor, DEFAULT_BEAT, isBeat, BEAT_RULE } from "./shots.mjs";
 import { planCamera, planCursor, planMarks, planPresses, cameraRuntime, handoffRect } from "./camera.mjs";
 import { attachNarration, isSlide } from "./narration.mjs";
 
@@ -61,13 +61,20 @@ export async function loadStyle(idOrPath) {
 
 export const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
-// 分鏡表沒寫 beat 時的一拍秒數：照 cuts/<cut>/meta.json 的 defaults.beat；沒寫 cut 或找不到這包剪法時用 DEFAULT_BEAT。
-async function cutDefaultBeat(cut) {
-  if (typeof cut !== "string" || !/^[\w-]+$/.test(cut)) return DEFAULT_BEAT;
-  const file = path.join(CUTS_DIR, cut, "meta.json");
-  if (!existsSync(file)) return DEFAULT_BEAT;
-  const meta = JSON.parse(await readFile(file, "utf8"));
-  return meta.defaults?.beat ?? DEFAULT_BEAT;
+/**
+ * 分鏡表沒寫 beat 時的一拍秒數：照 cuts/<cut>/meta.json 的 defaults.beat；沒寫 cut、找不到這包剪法或剪法沒寫 beat 時用 DEFAULT_BEAT。
+ * 剪法寫錯時回傳 problem 指到 meta.json，beat 先用 DEFAULT_BEAT，其他幕照常檢查。分鏡表自己寫了 beat 就用不到剪法的預設，不讀也不報。
+ * @returns { beat, problem }
+ */
+export async function cutDefaultBeat({ cut, beat: own }, { cutsDir = CUTS_DIR } = {}) {
+  const fallback = { beat: DEFAULT_BEAT, problem: null };
+  if (own !== undefined || typeof cut !== "string" || !/^[\w-]+$/.test(cut)) return fallback;
+  const file = path.join(cutsDir, cut, "meta.json");
+  if (!existsSync(file)) return fallback;
+  const { defaults } = JSON.parse(await readFile(file, "utf8"));
+  if (typeof defaults !== "object" || defaults === null || !("beat" in defaults)) return fallback;
+  if (isBeat(defaults.beat)) return { beat: defaults.beat, problem: null };
+  return { ...fallback, problem: `剪法 ${cut} 的 meta.json：defaults.beat ${BEAT_RULE}，現在是 ${JSON.stringify(defaults.beat)}` };
 }
 
 // 讀分鏡表並檢查；錯誤訊息要讓寫分鏡表的人（或 Claude）知道改哪一幕的哪個欄位。
@@ -92,8 +99,9 @@ export async function loadStoryboard(file) {
   }
   // 旁白頁的秒數要先照音檔算好，展開模板時才排得出每一幕的起點
   const narration = await attachNarration(board, dir);
-  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null, defaultBeat: await cutDefaultBeat(board.cut) });
-  const problems = [...narration.problems, ...expanded.problems];
+  const cutBeat = await cutDefaultBeat(board);
+  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null, defaultBeat: cutBeat.beat });
+  const problems = [...(cutBeat.problem ? [cutBeat.problem] : []), ...narration.problems, ...expanded.problems];
   const scenes = expanded.scenes;
   const images = {};
 
@@ -134,6 +142,7 @@ export async function loadStoryboard(file) {
     }
   }
   const cameraWarnings = planPages(scenes, { pageMap, frame: { w: size[0], h: size[1] }, beat: expanded.beat, problems, dir });
+  // 這個格式（標題以「：」結尾、一條一行「- 」開頭）面板的 errorLine 靠它接上第一條，lib.test.mjs 有測
   if (problems.length) throw new Error("分鏡表有問題：\n- " + problems.join("\n- "));
   return {
     ...board,

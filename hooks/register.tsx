@@ -302,6 +302,7 @@ async function loadCuts($: $Like) {
         defaults: {
           aspect: isAspect(d.aspect) ? d.aspect : undefined,
           seconds: typeof d.seconds === 'number' ? d.seconds : undefined,
+          // 寫錯的值當成沒寫（分鏡卡秒數先用 DEFAULT_BEAT）；錯誤由 loadStoryboard 報、指到 meta.json，面板從重算縮圖的失敗看到
           beat: typeof d.beat === 'number' && d.beat > 0 ? d.beat : undefined,
         },
         ...(await loadThumb($, `${dir}/${entry.name}/thumb.png`)),
@@ -463,13 +464,19 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return done
 }
 
-/** Node 程式當掉時 stderr 最後一行是「Node.js v24…」：挑出真正的錯誤那一行。 */
+/**
+ * Node 程式當掉時 stderr 最後一行是「Node.js v24…」：挑出真正的錯誤那一行。
+ * loadStoryboard 的錯誤是「分鏡表有問題：」再一條一條列「- …」（格式由 scripts/lib.test.mjs 測），只顯示標題看不出原因，接上第一條。
+ */
 function errorLine(stderr: string): string | null {
   const lines = stderr
     .split('\n')
     .map(line => line.trim())
     .filter(line => line && !/^at\s/.test(line) && !/^Node\.js v/.test(line) && !/^\^+$/.test(line))
-  return lines.find(line => /^\w*Error\b|錯誤|失敗|找不到/.test(line)) ?? lines.at(-1) ?? null
+  const i = lines.findIndex(line => /^\w*Error\b|錯誤|失敗|找不到/.test(line))
+  if (i === -1) return lines.at(-1) ?? null
+  const first = lines[i + 1]
+  return lines[i]!.endsWith('：') && first?.startsWith('- ') ? lines[i] + first.slice(2) : lines[i]!
 }
 
 async function regenFramesOnce($: $Like) {
