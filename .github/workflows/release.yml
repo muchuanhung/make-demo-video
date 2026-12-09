@@ -1,0 +1,67 @@
+# 發版（#32）：合併進 main 的 commit 改了 plugin.json 的版本號，就打 tag `v<版本號>` 並建 GitHub Release。
+# 只用內建的 GITHUB_TOKEN，不用任何自訂 secret；只在 push 到 main 時觸發，PR 不會跑到這裡。
+# tag 已經存在（例如只改了 plugin.json 的其他欄位）就跳過，不算失敗。
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # 跟 tools/check-version.mjs 的 VERSION_FILES 是同一份清單，改一邊要一起改
+    paths:
+      - ".claude-plugin/plugin.json"
+      - "skills/make-demo-video/package.json"
+
+permissions:
+  contents: read
+
+# 依序處理，不取消：兩次合併都改了版本號時，各自打各自的 tag
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 打 tag 並建 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # 建 tag 與 Release 需要；只給這個 job
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: plugin.json 與 package.json 版本號一致（check-version.mjs）
+        id: version
+        run: |
+          version=$(node tools/check-version.mjs)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: 檢查 tag 是否已存在
+        id: tag
+        env:
+          TAG: v${{ steps.version.outputs.version }}
+        # git ls-remote --exit-code：找到是 0、沒有這個 tag 是 2，其他（連不上等）當成失敗，不要誤判成「沒有」
+        run: |
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG"
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "$TAG 已經存在，跳過發版"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -eq 2 ]; then
+            echo "$TAG 還沒有，要發版"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "查不到 tag（git ls-remote 結束碼 $code）" >&2
+            exit 1
+          fi
+      - name: 打 tag 並建 GitHub Release
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
