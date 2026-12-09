@@ -1,12 +1,12 @@
 // 分鏡表讀取與欄位檢查（loadStoryboard）、長圖切段、算完圖打開結果頁（openFile）的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, copyFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadStoryboard, fullPageSlices, openCommand, openFile } from "./lib.mjs";
+import { loadStoryboard, cutDefaultBeat, fullPageSlices, openCommand, openFile } from "./lib.mjs";
 import { EventEmitter } from "node:events";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -132,6 +132,50 @@ test("beat：沒寫時照剪法 meta.json 的 defaults.beat，沒有剪法時用
     assert.equal((await load({ cut: "no-such-cut" })).beat, 0.4); // 名字合法、但 cuts/ 底下沒有這包
     assert.equal((await load({ cut: "../walkthrough" })).beat, 0.4); // 不讀剪法資料夾以外的檔案
     await assert.rejects(load({ cut: "walkthrough", beat: null }), /beat 要是大於 0 的有限數字.*現在是 null/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("cutDefaultBeat：分鏡表沒寫 beat、剪法 meta.json 的 defaults.beat 寫錯時，報一條指到 meta.json 的錯，beat 先用 0.4 繼續檢查", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-cuts-"));
+  const meta = async (id, defaults) => {
+    await mkdir(path.join(dir, id), { recursive: true });
+    await writeFile(path.join(dir, id, "meta.json"), JSON.stringify({ id, defaults }));
+  };
+  try {
+    await meta("ok", { beat: 0.5 });
+    await meta("none", { aspect: "16:9" });
+    await meta("odd", "16:9"); // defaults 不是物件
+    for (const [id, beat] of [["zero", 0], ["neg", -1], ["text", "0.4"], ["nul", null]]) await meta(id, { beat });
+    const opts = { cutsDir: dir };
+    const of = (cut, extra = {}) => cutDefaultBeat({ cut, ...extra }, opts);
+    assert.deepEqual(await of("ok"), { beat: 0.5, problem: null });
+    assert.deepEqual(await of("none"), { beat: 0.4, problem: null });
+    assert.deepEqual(await of("odd"), { beat: 0.4, problem: null });
+    assert.deepEqual(await of("missing"), { beat: 0.4, problem: null });
+    assert.deepEqual(await of(undefined), { beat: 0.4, problem: null });
+    for (const [id, shown] of [["zero", "0"], ["neg", "-1"], ["text", '"0.4"'], ["nul", "null"]]) {
+      const { beat, problem } = await of(id);
+      assert.equal(beat, 0.4);
+      assert.equal(problem, `剪法 ${id} 的 meta.json：defaults.beat 要是大於 0 的有限數字（一拍幾秒），現在是 ${shown}`);
+      // 分鏡表自己寫了 beat 就用不到剪法的預設，不擋
+      assert.equal((await of(id, { beat: 0.4 })).problem, null);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("分鏡表有問題時的錯誤格式：「分鏡表有問題：」換行後一條一條列「- …」（面板 hooks/register.tsx 的 errorLine 靠這個格式接上第一條）", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-problems-"));
+  const file = path.join(dir, "storyboard.json");
+  try {
+    await writeFile(file, JSON.stringify({ beat: 0, scenes: [{ kind: "title", seconds: 2 }] }));
+    await assert.rejects(loadStoryboard(file), (err) => {
+      assert.match(err.message, /^分鏡表有問題：\n- beat 要是大於 0 的有限數字.*\n- 第 1 幕（title）：少了 heading$/);
+      return true;
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

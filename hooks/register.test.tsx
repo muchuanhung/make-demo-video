@@ -1339,6 +1339,22 @@ test('縮圖程式當掉時，面板顯示真正的錯誤，不是最後一行�
   await ui.unmount()
 })
 
+test('縮圖程式因為分鏡表有問題失敗時，面板顯示第一條問題（不只「分鏡表有問題：」）', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, {
+    framesExit: 1,
+    framesStderr:
+      'file:///x/lib.mjs:146\n  if (problems.length) throw new Error(\n                             ^\n\nError: 分鏡表有問題：\n- 剪法 fast-tour 的 meta.json：defaults.beat 要是大於 0 的數字，現在是 0\n- 第 2 幕（card）：少了 heading\n    at loadStoryboard (file:///x/lib.mjs:146:29)\n\nNode.js v24.21.0\n',
+  })
+  await begin($)
+  await writeBoth($, fs)
+  const ui = await $.ui.mount(PANE)
+  const text = (await ui.find({ type: 'Text', text: /分鏡縮圖產生失敗/ }))?.text ?? ''
+  expect(text).toContain('分鏡表有問題：剪法 fast-tour 的 meta.json：defaults.beat 要是大於 0 的數字，現在是 0')
+  expect(text).not.toContain('第 2 幕')
+  await ui.unmount()
+})
+
 test('① 的「確定」連按只送出一則訊息', async ($, on) => {
   const fs = fakeFs(on)
   const { submitted } = engine(on, fs)

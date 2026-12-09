@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { SHOTS } from "./shots.mjs";
+import { SHOTS, isBeat } from "./shots.mjs";
 
 const CUTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../cuts");
 const SECTIONS = ["## 腳本", "## 鏡頭順序", "## 拍數"];
@@ -32,7 +32,7 @@ for (const id of ids) {
     // 分鏡表沒寫 beat 時用這個值（loadStoryboard 照 cut 讀）；招牌片不走分鏡表，它的值只是 reel.html 裡 SIGNATURE.beat 的建議。
     // 不排拍數的剪法（口述簡報）不寫；有沒有寫跟 README 剪法表對不對得上，由 panel-lists.test.mjs 檢查
     const beat = meta.defaults?.beat;
-    assert.ok(beat === undefined || (Number.isFinite(beat) && beat > 0), "defaults.beat 不寫，或是大於 0 的數字");
+    assert.ok(beat === undefined || isBeat(beat), "defaults.beat 不寫，或是大於 0 的數字");
     if (meta.steps !== undefined) {
       const { min, max } = meta.steps;
       assert.ok(meta.fixedShots === true, "steps 只給 fixedShots 的剪法用");

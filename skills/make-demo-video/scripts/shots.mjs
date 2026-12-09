@@ -6,6 +6,9 @@ import { WALK_SHOTS, expandWalk } from "./walkthrough.mjs";
 
 /** 分鏡表沒寫 beat、也沒有剪法（cut）可以查預設時，一拍用幾秒。 */
 export const DEFAULT_BEAT = 0.4;
+/** 一拍幾秒的合法值：分鏡表的 beat 與剪法 meta.json 的 defaults.beat 都照這條。 */
+export const isBeat = (x) => Number.isFinite(x) && x > 0;
+export const BEAT_RULE = "要是大於 0 的有限數字（一拍幾秒）";
 
 /** 跟 player.js 一致的時間常數（秒）。改這裡要一起改播放器。 */
 export const TIMING = {
@@ -131,8 +134,8 @@ function textFullIn(scene, fx, transition) {
 export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAULT_BEAT } = {}) {
   const problems = [];
   let beat = board.beat === undefined ? defaultBeat : board.beat;
-  if (!Number.isFinite(beat) || beat <= 0) {
-    problems.push(`beat 要是大於 0 的有限數字（一拍幾秒），現在是 ${JSON.stringify(board.beat)}`);
+  if (!isBeat(beat)) {
+    problems.push(`beat ${BEAT_RULE}，現在是 ${JSON.stringify(board.beat)}`);
     beat = defaultBeat; // 先用預設值，繼續檢查其他幕
   }
   const scenes = [];
