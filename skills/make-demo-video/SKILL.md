@@ -279,7 +279,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 
 剪法（cut）決定影片「怎麼剪」：腳本寫法、鏡頭順序、節奏。每包是 `<skill>/cuts/<id>/` 一個資料夾：
 
-- `meta.json`：`id`、`name`、`description`、`suits`（適合什麼素材與用途）、`needs`（需要什麼素材）、`defaults`（預設比例、秒數、`beat`）、`shots`（用到的鏡頭模板，只能是鏡頭表裡有的）；選填 `fixedShots: true`（鏡頭段數與順序固定，不看幕數、句數不等於段數）、`steps`（只給 `fixedShots` 的剪法：`script.md` 第 1 句是標語、之後一句一步，寫成 `{ "min": 3, "max": 5 }`，面板照它限制增刪）、`aspects`（做得出來的比例，例如操作示範只有 `["16:9"]`；不寫就是兩種都行，面板只顯示這裡列的比例）。
+- `meta.json`：`id`、`name`、`description`、`suits`（適合什麼素材與用途）、`needs`（需要什麼素材）、`defaults`（預設比例、秒數、`beat`；分鏡表沒寫 `beat` 時用這包的 `defaults.beat`，招牌片的則是 `SIGNATURE.beat` 的建議值）、`shots`（用到的鏡頭模板，只能是鏡頭表裡有的）；選填 `fixedShots: true`（鏡頭段數與順序固定，不看幕數、句數不等於段數）、`steps`（只給 `fixedShots` 的剪法：`script.md` 第 1 句是標語、之後一句一步，寫成 `{ "min": 3, "max": 5 }`，面板照它限制增刪）、`aspects`（做得出來的比例，例如操作示範只有 `["16:9"]`；不寫就是兩種都行，面板只顯示這裡列的比例）。
 - `cut.md`：給 Claude 讀的規則，分「腳本」「鏡頭順序」「相鄰兩幕要不一樣」「拍數」幾節。
 - `thumb.png`：面板剪法卡上的縮圖（320×180）。用 `sample/storyboard.json` 跑 `frames.mjs`，風格用「從素材定義風格」的範本（`align: "left"` 才是實際的大字），挑最能代表這種剪法的一格；直式剪法挑三格並排。
 
@@ -330,7 +330,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 }
 ```
 
-- `aspect`：`16:9`（預設）、`9:16`（直式短影音）、`1:1`。`beat`：一拍幾秒，預設 0.4。
+- `aspect`：`16:9`（預設）、`9:16`（直式短影音）、`1:1`。`beat`：一拍幾秒，不寫時照 `cut` 那包剪法 `meta.json` 的 `defaults.beat`（沒寫 `cut` 時 0.4）；寫了就要是大於 0 的數字，`null`、字串都會擋下。
 - 每一幕寫 `shot` 與模板要的欄位（見 ③ 的表）；`beats` 或 `seconds` 不寫就用模板預設。
 - `image`、`after` 的路徑相對於分鏡表所在的資料夾，用 capture.mjs 產生的檔名（`.png`；範例轉成 `.jpg` 只是為了讓 repo 小一點）；旁邊同名的 `.json` 是錨點檔。
 

@@ -14,7 +14,7 @@ const CUTS: Record<string, object> = {
   'fast-tour': { id: 'fast-tour', name: '快節奏導覽', suits: '有網站可截圖的產品', defaults: { aspect: '16:9', seconds: 15 } },
   'pain-point': { id: 'pain-point', name: '痛點解法', suits: '先講問題再秀解法', defaults: { aspect: '9:16', seconds: 30 } },
   signature: { id: 'signature', name: '招牌片', mode: 'generate', suits: '發表會開場', defaults: { aspect: '9:16', seconds: 15 } },
-  walkthrough: { id: 'walkthrough', name: '操作示範', fixedShots: true, steps: { min: 3, max: 5 }, aspects: ['16:9'], suits: '有操作流程的網站', defaults: { aspect: '16:9', seconds: 22 } },
+  walkthrough: { id: 'walkthrough', name: '操作示範', fixedShots: true, steps: { min: 3, max: 5 }, aspects: ['16:9'], suits: '有操作流程的網站', defaults: { aspect: '16:9', seconds: 22, beat: 0.5 } },
   'narrated-slides': { id: 'narrated-slides', name: '口述簡報', shots: ['slide-title', 'slide-points'], aspects: ['16:9'], suits: '週報', defaults: { aspect: '16:9', seconds: 60 } },
 }
 
@@ -715,6 +715,19 @@ test('操作示範的鏡頭：分鏡卡顯示中文名稱、照 0.5 秒一拍換
   expect(await ui.find({ type: 'Button', key: 'edit-0' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'edit-1' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'redo-1' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('分鏡表沒寫 beat：分鏡卡的秒數照剪法 meta.json 的 defaults.beat 換算（跟 loadStoryboard 一致）', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs)
+  await begin($)
+  const board = { title: 't', aspect: '16:9', cut: 'walkthrough', scenes: [{ shot: 'home', image: 'h.png', heading: 'Taiwan weather,' }] }
+  await writeBoth($, fs, board, '1. Taiwan weather,\n')
+  const ui = await $.ui.mount(PANE)
+  await ui.redraw()
+  const seconds = (await ui.findAll({ type: 'Text', text: /^\s*[\d.]+s\s*$/ })).map(found => found.text.trim())
+  expect(seconds).toEqual(['3s']) // home 6 拍 × 0.5，不是 × 0.4 的 2.4s
   await ui.unmount()
 })
 

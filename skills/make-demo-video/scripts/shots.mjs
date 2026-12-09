@@ -4,6 +4,9 @@
 // 操作示範剪法的八個模板在 walkthrough.mjs（展開成 page 幕，檢查在 camera.mjs）。
 import { WALK_SHOTS, expandWalk } from "./walkthrough.mjs";
 
+/** 分鏡表沒寫 beat、也沒有剪法（cut）可以查預設時，一拍用幾秒。 */
+export const DEFAULT_BEAT = 0.4;
+
 /** 跟 player.js 一致的時間常數（秒）。改這裡要一起改播放器。 */
 export const TIMING = {
   headDur: { blur: 0.16, rise: 0.22 }, // 標題一行的進場時間
@@ -122,14 +125,15 @@ function textFullIn(scene, fx, transition) {
  * 把有 shot 的分鏡表展開成低階分鏡。
  * @param board 分鏡表（scenes 裡可以混用 shot 與舊的 kind）
  * @param opts.anchorsOf (image) => 這張截圖的錨點陣列，沒有錨點檔時回傳 null
- * @returns { scenes, rows, problems }：scenes 是低階分鏡（每一幕帶 row＝原本第幾句），rows 是每一句的起點與長度
+ * @param opts.defaultBeat 分鏡表沒寫 beat 時用的一拍秒數（剪法 meta.json 的 defaults.beat）
+ * @returns { scenes, rows, problems, beat }：scenes 是低階分鏡（每一幕帶 row＝原本第幾句），rows 是每一句的起點與長度，beat 是實際用的一拍秒數
  */
-export function expandShots(board, { anchorsOf = () => null } = {}) {
+export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAULT_BEAT } = {}) {
   const problems = [];
-  let beat = board.beat === undefined ? 0.4 : board.beat;
+  let beat = board.beat === undefined ? defaultBeat : board.beat;
   if (!Number.isFinite(beat) || beat <= 0) {
-    problems.push("beat 要是大於 0 的有限數字（一拍幾秒）");
-    beat = 0.4; // 繼續收集其他分鏡問題；loadStoryboard 會拒絕這份分鏡。
+    problems.push(`beat 要是大於 0 的有限數字（一拍幾秒），現在是 ${JSON.stringify(board.beat)}`);
+    beat = defaultBeat; // 先用預設值，繼續檢查其他幕
   }
   const scenes = [];
   const rows = [];
@@ -272,7 +276,7 @@ export function expandShots(board, { anchorsOf = () => null } = {}) {
 }
 
 /** 自動檢查：回傳 [{ row: 第幾句（0 起算，null＝整支影片）, message }]。 */
-export function lintShots({ rows, beat = 0.4 }) {
+export function lintShots({ rows, beat }) {
   const out = [];
   const say = (row, message) => out.push({ row, message });
   const name = (i) => `第 ${i + 1} 幕`;

@@ -109,7 +109,7 @@ export function targetOf(move, page, findAnchor) {
  * @param opts.findAnchor 找錨點的函式（shots.mjs 的 findAnchor）
  * @returns { keys, end, problems, warnings }：problems 擋算圖，warnings 只提醒
  */
-export function planCamera(scene, { start, page, frame, beat = 0.5, findAnchor }) {
+export function planCamera(scene, { start, page, frame, beat, findAnchor }) {
   const problems = [];
   const warnings = [];
   const seconds = scene.seconds;
@@ -222,7 +222,7 @@ export function toPage(point, cam, frame, page) {
  * @param opts.start 接上一幕的游標（畫面的比例）；沒有時從 CURSOR_ENTRY 出場
  * @returns { keys, clicks, end, problems, warnings }：keys 是游標在截圖上的關鍵格，clicks 是按下去的秒數，end 是最後一格在畫面上的位置
  */
-export function planCursor(scene, { cam, start, page, frame, beat = 0.5, findAnchor }) {
+export function planCursor(scene, { cam, start, page, frame, beat, findAnchor }) {
   const problems = [];
   const warnings = [];
   const camAt = (t) => cameraAt(cam, t);

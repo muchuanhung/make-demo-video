@@ -72,7 +72,7 @@ type Thumb = { thumb: string | null; svg: string | null }
 /** 內建風格只用來顯示名稱：使用者在對話裡要求換成某個內建風格時，Claude 用它算圖，面板跟著顯示。 */
 type StyleInfo = { id: string; name: string }
 /**
- * 剪法包 cuts/<id>/meta.json 裡面板要用的欄位；defaults 是剪法建議的比例與秒數。
+ * 剪法包 cuts/<id>/meta.json 裡面板要用的欄位；defaults 是剪法建議的比例、秒數與一拍幾秒。
  * fixedShots：鏡頭順序與段數固定（操作示範固定 8 段），一句腳本可能分到好幾段，幕數不由使用者選、也不該等於句數。
  * aspects：這個剪法做得出來的比例（操作示範只做 16:9）；meta.json 沒寫時兩種都行。
  * steps：腳本第 1 句是標語、之後一句一步操作時的步數上下限（操作示範 3–5 步）；面板照它限制增刪，標語不能刪。
@@ -85,7 +85,7 @@ type CutInfo = Thumb & {
   fixedShots: boolean
   steps: { min: number; max: number } | null
   aspects: Aspect[]
-  defaults: { aspect?: Aspect; seconds?: number }
+  defaults: { aspect?: Aspect; seconds?: number; beat?: number }
 }
 
 const ASPECTS: Aspect[] = ['16:9', '9:16']
@@ -195,9 +195,14 @@ const isNarrated = (shot: string) => shot.startsWith('slide-')
 /** 指令裡用 node 執行 narrate.mjs（cat、grep 讀它的原始碼不算） */
 const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?narrate\.mjs\b/
 
-function toRows(board: { scenes?: unknown; beat?: unknown }): SceneRow[] {
+/** 分鏡表沒寫 beat、也查不到剪法預設時一拍幾秒：跟 scripts/shots.mjs 的 DEFAULT_BEAT 一致（panel-lists.test.mjs 會對照）。 */
+const DEFAULT_BEAT = 0.4
+
+function toRows(board: { scenes?: unknown; beat?: unknown; cut?: unknown }): SceneRow[] {
   const scenes = Array.isArray(board.scenes) ? board.scenes : []
-  const beat = Number(board.beat) || 0.4
+  // 沒寫 beat 時照剪法 meta.json 的 defaults.beat（跟 loadStoryboard 一樣）；寫錯的值（null、0、字串）也先用預設值顯示，錯誤由 check.mjs 報
+  const beat =
+    typeof board.beat === 'number' && board.beat > 0 ? board.beat : (cuts.find(k => k.id === board.cut)?.defaults.beat ?? DEFAULT_BEAT)
   return scenes.map(raw => {
     const s = (raw ?? {}) as Record<string, unknown>
     const items = Array.isArray(s.items) ? s.items.map(plain).join('、') : ''
@@ -282,7 +287,7 @@ async function loadCuts($: $Like) {
         fixedShots?: boolean
         steps?: { min?: unknown; max?: unknown }
         aspects?: unknown
-        defaults?: { aspect?: string; seconds?: number }
+        defaults?: { aspect?: string; seconds?: number; beat?: number }
       }
       const d = meta.defaults ?? {}
       const aspects = Array.isArray(meta.aspects) ? meta.aspects.filter(isAspect) : []
@@ -297,6 +302,7 @@ async function loadCuts($: $Like) {
         defaults: {
           aspect: isAspect(d.aspect) ? d.aspect : undefined,
           seconds: typeof d.seconds === 'number' ? d.seconds : undefined,
+          beat: typeof d.beat === 'number' && d.beat > 0 ? d.beat : undefined,
         },
         ...(await loadThumb($, `${dir}/${entry.name}/thumb.png`)),
       })

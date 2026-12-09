@@ -6,7 +6,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { chromium } from "playwright-core";
 import QRCode from "qrcode";
 import { PNG } from "pngjs";
-import { expandShots, lintShots, findAnchor } from "./shots.mjs";
+import { expandShots, lintShots, findAnchor, DEFAULT_BEAT } from "./shots.mjs";
 import { planCamera, planCursor, planMarks, planPresses, cameraRuntime, handoffRect } from "./camera.mjs";
 import { attachNarration, isSlide } from "./narration.mjs";
 
@@ -14,6 +14,7 @@ const round3 = (x) => Math.round(x * 1000) / 1000;
 
 export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const STYLES_DIR = path.join(SKILL_DIR, "styles");
+const CUTS_DIR = path.join(SKILL_DIR, "cuts");
 
 export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "points", "outro", "stat", "page", "image"];
 export const TONES = ["base", "invert", "accent"];
@@ -60,6 +61,15 @@ export async function loadStyle(idOrPath) {
 
 export const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
+// 分鏡表沒寫 beat 時的一拍秒數：照 cuts/<cut>/meta.json 的 defaults.beat；沒寫 cut 或找不到這包剪法時用 DEFAULT_BEAT。
+async function cutDefaultBeat(cut) {
+  if (typeof cut !== "string" || !/^[\w-]+$/.test(cut)) return DEFAULT_BEAT;
+  const file = path.join(CUTS_DIR, cut, "meta.json");
+  if (!existsSync(file)) return DEFAULT_BEAT;
+  const meta = JSON.parse(await readFile(file, "utf8"));
+  return meta.defaults?.beat ?? DEFAULT_BEAT;
+}
+
 // 讀分鏡表並檢查；錯誤訊息要讓寫分鏡表的人（或 Claude）知道改哪一幕的哪個欄位。
 // 有 shot（鏡頭模板）的幕先展開成低階分鏡；回傳的 rows 是「每一句」的起點與長度（面板、縮圖用），
 // warnings 是自動檢查的提醒（不擋算圖，但 Claude 要先修掉）。
@@ -82,7 +92,7 @@ export async function loadStoryboard(file) {
   }
   // 旁白頁的秒數要先照音檔算好，展開模板時才排得出每一幕的起點
   const narration = await attachNarration(board, dir);
-  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null });
+  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null, defaultBeat: await cutDefaultBeat(board.cut) });
   const problems = [...narration.problems, ...expanded.problems];
   const scenes = expanded.scenes;
   const images = {};
@@ -123,10 +133,11 @@ export async function loadStoryboard(file) {
       else if (mime) images[p.after] = `data:${mime};base64,${(await readFile(file)).toString("base64")}`;
     }
   }
-  const cameraWarnings = planPages(scenes, { pageMap, frame: { w: size[0], h: size[1] }, beat: board.beat || 0.5, problems, dir });
+  const cameraWarnings = planPages(scenes, { pageMap, frame: { w: size[0], h: size[1] }, beat: expanded.beat, problems, dir });
   if (problems.length) throw new Error("分鏡表有問題：\n- " + problems.join("\n- "));
   return {
     ...board,
+    beat: expanded.beat,
     raw: board.scenes,
     scenes,
     images,

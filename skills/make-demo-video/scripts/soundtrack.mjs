@@ -9,7 +9,7 @@ const r3 = (x) => Math.round(x * 1000) / 1000;
  * 有 drop（全片最強的一刻，例如操作示範 burst 的第一拍）時：上升音接到 drop、drop 前兩拍抽掉大鼓、drop 是更重的一記；
  * accents 是 drop 之後要對齊的硬切（burst 每一張），各一記重拍。沒有 drop 時上升音接到最後一句（照舊）。
  */
-export function cues({ duration, beat = 0.4, starts = [], drop = null, accents = [] }) {
+export function cues({ duration, beat, starts = [], drop = null, accents = [] }) {
   const hasDrop = drop != null && drop > 0 && drop < duration;
   const kicks = [];
   for (let k = 0; k * beat < duration - 1e-6; k++) {
@@ -31,7 +31,7 @@ export function cues({ duration, beat = 0.4, starts = [], drop = null, accents =
  * 它的第一拍是 drop，burst 裡每一張截圖的硬切是 accents。
  */
 export function musicPlan(board) {
-  const plan = { duration: board.duration, beat: board.beat || 0.4, starts: board.rows.map((r) => r.start), drop: null, accents: [] };
+  const plan = { duration: board.duration, beat: board.beat, starts: board.rows.map((r) => r.start), drop: null, accents: [] };
   const burst = board.rows.find((r) => r.shot === "burst");
   if (!burst) return plan;
   plan.drop = burst.start;
@@ -56,7 +56,7 @@ function rng(seed) {
 const env = (x, attack, tau) => (x < attack ? x / attack : Math.exp(-(x - attack) / tau));
 
 /** 回傳單聲道、-1…1 的取樣。 */
-export function soundtrack({ duration, beat = 0.4, starts = [], drop = null, accents = [], sampleRate = SAMPLE_RATE }) {
+export function soundtrack({ duration, beat, starts = [], drop = null, accents = [], sampleRate = SAMPLE_RATE }) {
   const n = Math.round(duration * sampleRate);
   const out = new Float32Array(n);
   const rand = rng(42);
