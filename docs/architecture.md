@@ -1,6 +1,6 @@
 # 架構與開發說明
 
-給想改程式、加剪法或加鏡頭模板的開發者。怎麼安裝、怎麼用，見 [README](../README.md)。
+給想改程式、加剪法或加鏡頭模板的開發者。怎麼安裝、怎麼用，見 [README](../README.zh-TW.md)。
 
 ## 一句話
 
@@ -303,7 +303,7 @@ node tools/check-version.mjs
 | `.github/workflows/secrets.yml` | 每個 PR、每次合併進 `main`（不看改了哪些檔案） | 「金鑰掃描」：`check-secrets.mjs` |
 | `.github/workflows/release.yml` | 合併進 `main` 的 commit 改了 `plugin.json` 或 `package.json` | 版本號一致時打 tag `v<版本號>` 並建 GitHub Release；tag 已經存在就跳過 |
 
-- **只改文件的 PR 跳過 `ci.yml`**：只改了 `.md` 或 `docs/` 底下的檔案就不跑。`SKILL.md`、`cut.md` 是 skill 本身，`README.md`、`README.en.md` 的剪法表有測試對照，這幾個改了照樣跑。金鑰最容易貼進文件，所以金鑰掃描另外放在 `secrets.yml`，每個 PR 都跑。
+- **只改文件的 PR 跳過 `ci.yml`**：只改了 `.md` 或 `docs/` 底下的檔案就不跑。`SKILL.md`、`cut.md` 是 skill 本身，`README.md`、`README.zh-TW.md` 的剪法表有測試對照，這幾個改了照樣跑。金鑰最容易貼進文件，所以金鑰掃描另外放在 `secrets.yml`，每個 PR 都跑。
 - **CI 不放任何金鑰**：PR 會在 CI 裡執行投稿者的程式，有金鑰就可能被讀走。測試都不呼叫 API；`ci.yml`、`secrets.yml` 只有讀 repo 的權限。發版只用 GitHub 內建的 token，寫入權限只給 `release.yml` 打 tag 的那個 job。
 - **發版**：把 `.claude-plugin/plugin.json` 與 `skills/make-demo-video/package.json` 的 `version` 改成同一個新版本號，合併進 `main` 後就會自動建 Release。兩個不一致時 PR 的 CI 會先失敗。
 - CI 裝的 Claude Code CLI 是固定版本（寫在 `ci.yml`）；面板用到新版 CLI 才有的 API 時，要一起升 `ci.yml` 裡的版本。

@@ -12,7 +12,7 @@ on:
       - "!**/*.md"
       - "!docs/**"
       - "README.md"
-      - "README.en.md"
+      - "README.zh-TW.md"
       - "**/SKILL.md"
       - "**/cut.md"
   # 合併進 main 一律跑（不過濾路徑），確認合併後的 main 是綠的。

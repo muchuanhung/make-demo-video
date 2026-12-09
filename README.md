@@ -1,77 +1,79 @@
 # make-demo-video
 
-繁體中文 | [English](/README.en.md)
+English | [繁體中文](/README.zh-TW.md)
 
-Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF）。
+A Claude Code skill + mod: turn your material into a demo video (MP4 + GIF) in minutes.
 
-- **Skill**：`/make-demo-video` 讀素材、寫腳本、排分鏡，再用瀏覽器逐格算圖、ffmpeg 合成。
-- **Mod**：對話旁邊的進度面板。在面板上選剪法、看每一幕的縮圖、調整分鏡，確認後按「合成影片」。
+- **Skill**: `/make-demo-video` reads the material, writes a script, lays out a storyboard, then renders it frame by frame in a browser and joins the frames with ffmpeg.
+- **Mod**: a progress pane next to the chat. Pick a cut, see a thumbnail of every scene, adjust the storyboard, and press 合成影片 (Render) when it looks right.
 
-![make-demo-video 的 20 秒 showreel：播放鍵攤開成分鏡板，帶過三種剪法、只重畫一幕與 20 秒重算，再收回播放鍵](examples/showreel/demo.gif)
+![A 20-second make-demo-video showreel: a play button unfolds into a storyboard, runs through three cuts, redoing a single scene and the 20-second re-render, then folds back into the play button](examples/showreel/demo.gif)
 
-這支 showreel 是用這個 skill 自己的招牌片剪法做的，腳本、逐拍與畫面在 [examples/showreel/](examples/showreel/)，有配樂的版本是 [demo.mp4](examples/showreel/demo.mp4)。在 VS Code 面板裡操作的流程見 [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif)。
+This showreel was made with the skill's own signature cut; its script, beat sheet and source are in [examples/showreel/](examples/showreel/), and the version with music is [demo.mp4](examples/showreel/demo.mp4). For what a run looks like in the VS Code pane, see [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif).
 
-### 怎麼運作
+### How it works
 
-| 步驟 | 做什麼 | 產出 |
+| Step | What happens | Output |
 |---|---|---|
-| ① 剪法 | Claude 讀完文字、文件或網址，推薦剪法並說明理由；在面板選剪法、比例、秒數、幕數，顏色一律從素材取 | `style.json` |
-| ② 腳本 | 照選的剪法寫腳本（一句一幕） | `script.md` |
-| ③ 分鏡 | 分鏡板上移、刪除、改字、重畫某一幕 | `storyboard.json` |
-| ④ 合成 | 確認後算圖 | `demo.mp4`、`demo.gif`、結果頁 |
+| ① Cut | Claude reads the text, documents or URL and recommends a cut with a reason; pick the cut, aspect, length and scene count in the pane; colours always come from the material | `style.json` |
+| ② Script | Claude writes the script for the chosen cut (one line per scene) | `script.md` |
+| ③ Storyboard | Move, delete, reword or redo single scenes on the board | `storyboard.json` |
+| ④ Render | Render once you confirm | `demo.mp4`, `demo.gif`, result page |
 
-影片是分鏡表算出來的，不是錄螢幕：改一句字幕，大約 20 秒重算一次；不滿意某一幕，可以讓 Claude 只重新產生那一幕，或在面板重新選剪法。
+The video is computed from the storyboard, not recorded: change a caption and it re-renders in about 20 seconds; don't like a scene? Have Claude redo just that scene, or pick a different cut in the pane.
 
-### 四種剪法
+### Four cuts
 
-剪法決定怎麼剪（腳本寫法、鏡頭順序、節奏），放在 `skills/make-demo-video/cuts/`，一包一個資料夾。① 會依素材推薦 1–3 包，第一個附上理由。
+A cut decides how the video is edited (script shape, shot order, pacing). Cuts live in `skills/make-demo-video/cuts/`, one folder each. In step ① Claude recommends 1–3 of them for your material, with a reason for the first.
 
-| | 快節奏導覽 `fast-tour` | 招牌片 `signature` | 操作示範 `walkthrough` | 口述簡報 `narrated-slides` |
+| | Fast tour `fast-tour` | Signature `signature` | Walkthrough `walkthrough` (experimental) | Narrated slides `narrated-slides` |
 |---|---|---|---|---|
-| | <div align="center"><img src="skills/make-demo-video/cuts/fast-tour/thumb.png" alt="快節奏導覽" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/signature/thumb.png" alt="招牌片" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/walkthrough/thumb.png" alt="操作示範" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/narrated-slides/thumb.png" alt="口述簡報" width="120"></div> |
-| 回答 | 這產品**有什麼** | 這產品**是誰** | 這產品**怎麼用** | 這段時間**做了什麼** |
-| 畫面 | 標語開場，手機在網站上捲到每句話的證據，作品卡快切；有數字或使用情境時加數字跳動、問句快切 | 一個概念貫穿到底，每個畫面由前一個變形而來，沒有硬切；配樂、動態模糊，首尾相接可循環 | 網頁鋪滿畫面，攝影機帶著游標走一遍：結果先上、找到、點下去、推近看細節、網址收尾；只在配樂重拍時硬切一次 | 一頁一頁的簡報配 AI 旁白：標題頁、條列頁，條列在旁白念到時出現，底部跟著字幕，聲波跟著旁白跳動 |
-| 適合 | 有網站可截圖的產品、作品集；放 README 的動圖 | 發表會、演講開場、社群上的品牌片 | 有操作流程的網站或工具（搜尋、切換、一鍵複製） | 週報、專案進度、功能說明，給沒辦法即時參加的人看 |
-| 素材 | 網站（手機版整頁長圖） | 產品名、標語、使用者會問的問題；截圖可有可無 | 網站（桌機版，操作路徑每一步一張截圖） | 要講的幾件事（打字的條列）或做好的簡報（PDF），以及自己的 `GEMINI_API_KEY` |
-| 預設 | 16:9、15 秒、一拍 0.4 秒 | 9:16、15 秒、一拍 0.5 秒 | 只做 16:9、22 秒、一拍 0.5 秒 | 只做 16:9；長度跟著旁白走 |
-| 做法 | 組合固定的鏡頭模板 | 生成式：先在面板選概念，Claude 每次從零寫 `reel.html` | 組合固定的鏡頭模板 | 組合固定的鏡頭模板，旁白用 Gemini 合成 |
+| | <div align="center"><img src="skills/make-demo-video/cuts/fast-tour/thumb.png" alt="Fast tour" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/signature/thumb.png" alt="Signature" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/walkthrough/thumb.png" alt="Walkthrough" width="120"></div> | <div align="center"><img src="skills/make-demo-video/cuts/narrated-slides/thumb.png" alt="Narrated slides" width="120"></div> |
+| Answers | **What** the product has | **Who** it is | **How** to use it | **What got done** this week |
+| Looks like | A tagline opener, a phone scrolling the site to the proof for each line, quick-cut cards; counting numbers and question cuts when the material has them | One concept from start to finish, every frame morphing out of the previous one with no hard cuts; music, motion blur, and a last frame that loops back to the first | The web page fills the frame and one camera follows the cursor: result first, find it, click, zoom into the detail, end on the URL; a single hard cut on the music's downbeat | Slides with an AI voice-over: a title slide and bullet slides; each bullet appears when the narration reaches it, with captions along the bottom and a waveform that follows the voice |
+| Good for | Products and portfolios with a site to screenshot; README GIFs | Launches, talk openers, brand reels for social | Sites or tools with a clear flow (search, switch, one-click copy) | Weekly updates, project status, feature explainers for people who can't attend live |
+| Material | A website (full-page mobile screenshots) | Product name, tagline, questions users ask; screenshots optional | A website (desktop, one screenshot per step of the flow) | The points you want to cover (typed bullets) or a finished deck (PDF), and your own `GEMINI_API_KEY` |
+| Defaults | 16:9, 15 s, 0.4 s per beat | 9:16, 15 s, 0.5 s per beat | 16:9 only, 22 s, 0.5 s per beat | 16:9 only; length follows the narration |
+| How it's built | Combines fixed shot templates | Generative: pick a concept in the pane, and Claude writes a fresh `reel.html` each time | Combines fixed shot templates | Combines fixed shot templates; the voice-over is synthesized with Gemini |
 
-快節奏導覽、操作示範與口述簡報只組合固定的鏡頭模板，同一份分鏡表永遠算出同一支片。
+Fast tour, walkthrough and narrated slides only combine fixed shot templates, so the same storyboard always renders the same video.
 
-口述簡報的旁白用 Gemini 合成，**金鑰用使用者自己的**（環境變數 `GEMINI_API_KEY`，費用由金鑰的帳號付）。合成前 Claude 會先說要合成幾段、大約多少錢，問過才呼叫；合成過的旁白存在輸出資料夾的 `narration/`，重新算圖不再付費。供應商可以在面板上換成 Azure 或 Fish Audio（要那一家自己的金鑰），聲音也能選男聲或女聲（預設 Gemini 的 Kore 女聲），換了要重新合成。旁白整份一次合成再切成每一頁，各頁的聲音才一致，所以改了任何一頁都會整份重新合成。旁白的文字會送到 Google，用免費額度的金鑰時，送出的內容可能被用來改進 Google 的產品。已經有做好的簡報時，給匯出的 PDF 或每頁一張圖，一頁就是影片的一頁，簡報只在本機轉圖、算圖。條列與字幕的時間目前照字數比例估；錄音輸入、複製聲音、本機語音之後再做（#11）。
+Narrated slides use **your own Gemini API key** (the `GEMINI_API_KEY` environment variable; the key's account pays). Before synthesizing, Claude tells you how many passages and roughly how much it costs, and only calls the API after you agree. Synthesized narration is kept in the output folder's `narration/`, so re-rendering costs nothing. In the panel you can switch the provider to Azure or Fish Audio (each needs its own key) and pick a male or female voice (Gemini's Kore female voice by default); switching re-synthesizes. The whole script is synthesized in one go and split into slides so every slide sounds the same, which means editing any slide re-synthesizes the whole script. The narration text is sent to Google; with a free-tier key, what you send may be used to improve Google's products. If you already have a deck, give it as an exported PDF or one image per slide: each slide becomes one page of the video, and the deck is converted and rendered on your machine only. Bullet and caption timing is estimated from character counts for now; recorded input, voice cloning and a local voice come later (#11).
 
-操作示範只做 16:9，面板不會給 9:16。鏡頭固定 8 段，腳本是一句標語加 3–5 步操作：在面板上增刪或調整步驟（標語不能刪），再按「照腳本重排分鏡」，Claude 會照鏡頭順序重配，多一步就讓「點 → 展開 → 看細節」再跑一輪。
+Walkthrough is experimental and frozen for now: it only renders 16:9, and the pane doesn't offer 9:16. It always has 8 segments, and the pane can't add or remove script lines yet; to show one more step (up to 5), add a line to `script.md` and ask Claude in the chat to re-plan from the script.
 
-招牌片每次的概念與畫面都不同，從讀素材到出片約 10 分鐘、十幾萬 token；定稿後改字、重出都從同一份 `reel.html` 改，逐拍修改每次 1–3 分鐘。
+ Signature gives a different concept and look every run, and takes about 10 minutes and 100,000-plus tokens from reading the material to the finished video; once it's final, caption changes and re-renders edit the same `reel.html`, and each beat-level edit takes 1–3 minutes.
 
-### 安裝
+### Install
 
 ```bash
 claude plugin marketplace add muchuanhung/make-demo-video
 claude plugin install make-demo-video@make-demo-video --scope user
 ```
 
-安裝後新開的 session 才會載入。需要 Node 22 以上與 Google Chrome；ffmpeg 已附在套件裡。
+Sessions started after the install load it. Needs Node 22 or later and Google Chrome; ffmpeg ships with the package.
 
-### 使用
+### Use
 
 ```text
-/make-demo-video 把這個 repo 做成 README 用的 demo 影片
-/make-demo-video https://example.com 做一支 20 秒的直式介紹影片
+/make-demo-video turn this repo into a demo video for the README
+/make-demo-video https://example.com make a 20-second vertical intro video
 ```
 
-面板在 VS Code 的 Claude 聊天面板，以及支援 kitty graphics 的終端機（Ghostty、kitty）顯示縮圖；沒有面板的環境（例如 `claude -p`）會改用對話框問同樣的問題。
+The pane shows thumbnails in the VS Code Claude chat panel and in terminals with kitty graphics (Ghostty, kitty). Where there is no pane (for example `claude -p`), the same questions are asked in a dialog.
 
-### 實測過
+The pane's UI is in Traditional Chinese only.
 
-只在 macOS 上實測過，不保證其他平台或之後的 Claude Code 版本。
+### Tested
 
-- VS Code 的 Claude 聊天面板（Claude Code 2.1.331）：從網址做一支 9:16、9 幕的影片，① 到 ④ 全程用面板操作。
-- `claude -p`：選項、重畫一幕、插入一幕都照預期產出。
-- 素材：weather-board、發發菜單、Kinutabi、Syntax Atlas；16:9 與 9:16 都算過。
-- 沒測過：終端機裡的面板畫面、Linux、Windows。
+On macOS only; no promise for other platforms or later Claude Code versions.
 
-### 檢查
+- VS Code Claude chat panel (Claude Code 2.1.331): a 9:16, 9-scene video from a URL, steps ① to ④ all driven from the pane.
+- `claude -p`: options, redoing one scene and inserting one scene produced the expected results.
+- Material: weather-board, 發發菜單, Kinutabi, Syntax Atlas; both 16:9 and 9:16.
+- Not tested: the pane in a terminal, Linux, Windows.
+
+### Checks
 
 ```bash
 claude plugin validate .
@@ -79,8 +81,8 @@ claude plugin test .
 node skills/make-demo-video/scripts/thumbs.mjs --check
 ```
 
-想改程式、加剪法或鏡頭模板，先看[架構與開發說明](docs/architecture.md)。
+To change the code or add a cut or shot template, start with the [architecture notes](docs/architecture.md) (in Traditional Chinese).
 
-### 授權
+### License
 
-MIT，見 [LICENSE](/LICENSE)。
+MIT, see [LICENSE](/LICENSE).
