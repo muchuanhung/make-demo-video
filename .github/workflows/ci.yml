@@ -1,0 +1,96 @@
+# 開 PR、合併進 main 時跑測試與檢查（#32）。
+# 只跑不需要金鑰的檢查：PR 會在這裡執行投稿者的程式，所以這個 workflow 不放、也不讀任何金鑰。
+# 金鑰掃描在 secrets.yml（不看改了哪些檔案，只改文件的 PR 也掃）；實際算圖看成片仍要在本機跑，見 docs/architecture.md「測試與檢查」。
+name: CI
+
+on:
+  pull_request:
+    # 只改文件的 PR 跳過。順序有意義：後面的規則蓋過前面的。
+    # SKILL.md、cut.md 是 skill 本身；README 的剪法表有測試對照（panel-lists.test.mjs），所以加回來。
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "README.md"
+      - "README.en.md"
+      - "**/SKILL.md"
+      - "**/cut.md"
+  # 合併進 main 一律跑（不過濾路徑），確認合併後的 main 是綠的。
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 同一個 PR 推了新 commit 就取消舊的那一輪；main 每次合併用自己的 commit 當 group，各自跑完、不互相取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scripts:
+    name: 腳本測試與風格縮圖
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: skills/make-demo-video
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: skills/make-demo-video/package-lock.json
+      # PDF 匯入的測試用 runner 內建的 Google Chrome 印 PDF；runner 沒有中文字型，中文會印成缺字、抽不出字
+      - name: 安裝中文字型
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      # ffmpeg-static 安裝時會下載 ffmpeg
+      - name: 安裝套件（npm ci）
+        run: npm ci
+      - name: 腳本的單元測試（npm test）
+        run: npm test
+      - name: 風格縮圖跟風格檔同步（thumbs.mjs --check）
+        run: node scripts/thumbs.mjs --check
+
+  tools:
+    name: tools 測試與版本號
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: tools/ 的單元測試（node --test tools/*.test.mjs）
+        run: node --test tools/*.test.mjs
+      - name: plugin.json 與 package.json 版本號一致（check-version.mjs）
+        run: node tools/check-version.mjs
+
+  plugin:
+    name: 面板測試與 plugin 結構
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # 不登入、不連 Anthropic API：plugin test／validate 只在本機跑測試與讀檔
+      DISABLE_AUTOUPDATER: "1"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # 固定版本，CLI 新版改了檢查規則時不會讓 CI 突然變紅；面板用到新版才有的 API 時再一起升
+      - name: 安裝 Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: 面板測試（claude plugin test .）
+        run: claude plugin test .
+      # 目前有原本就有的警告（marketplace 沒有 description 等），警告不會讓結束碼變成失敗
+      - name: plugin 結構（claude plugin validate .）
+        run: claude plugin validate .

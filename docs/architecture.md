@@ -276,21 +276,47 @@ sequenceDiagram
 
 ```bash
 # 腳本的單元測試（node:test）
-cd skills/make-demo-video && npm install && npm test
+cd skills/make-demo-video && npm ci && npm test
 
-# 面板的測試，以及 plugin 結構檢查
+# tools/ 的單元測試（金鑰掃描、版本號檢查、配音試聽）
+node --test tools/*.test.mjs
+
+# 面板的測試，以及 plugin 結構檢查（不用登入；validate 原本就有幾條警告，結束碼仍是 0）
 claude plugin test .
 claude plugin validate .
 
 # 風格縮圖是否跟風格檔同步
 node skills/make-demo-video/scripts/thumbs.mjs --check
+
+# 金鑰掃描、plugin.json 與 package.json 的版本號是否一致
+node tools/check-secrets.mjs
+node tools/check-version.mjs
 ```
 
-測試只驗邏輯，不開瀏覽器算圖。改了播放器或鏡頭模板時，請另外用 `examples/weather-board/storyboard.json` 實際算一次，看一下成片：
+### CI（GitHub Actions）
+
+開 PR、合併進 `main` 時，GitHub Actions 會自動跑上面這些檢查，沒過會在 PR 上顯示是哪一項：
+
+| workflow | 什麼時候跑 | 跑什麼 |
+|---|---|---|
+| `.github/workflows/ci.yml` | PR（只改文件的跳過）、每次合併進 `main` | 「腳本測試與風格縮圖」：`npm ci`、`npm test`、`thumbs.mjs --check`；「tools 測試與版本號」：`node --test tools/*.test.mjs`、`check-version.mjs`；「面板測試與 plugin 結構」：`claude plugin test .`、`claude plugin validate .` |
+| `.github/workflows/secrets.yml` | 每個 PR、每次合併進 `main`（不看改了哪些檔案） | 「金鑰掃描」：`check-secrets.mjs` |
+| `.github/workflows/release.yml` | 合併進 `main` 的 commit 改了 `plugin.json` 或 `package.json` | 版本號一致時打 tag `v<版本號>` 並建 GitHub Release；tag 已經存在就跳過 |
+
+- **只改文件的 PR 跳過 `ci.yml`**：只改了 `.md` 或 `docs/` 底下的檔案就不跑。`SKILL.md`、`cut.md` 是 skill 本身，`README.md`、`README.en.md` 的剪法表有測試對照，這幾個改了照樣跑。金鑰最容易貼進文件，所以金鑰掃描另外放在 `secrets.yml`，每個 PR 都跑。
+- **CI 不放任何金鑰**：PR 會在 CI 裡執行投稿者的程式，有金鑰就可能被讀走。測試都不呼叫 API；`ci.yml`、`secrets.yml` 只有讀 repo 的權限。發版只用 GitHub 內建的 token，寫入權限只給 `release.yml` 打 tag 的那個 job。
+- **發版**：把 `.claude-plugin/plugin.json` 與 `skills/make-demo-video/package.json` 的 `version` 改成同一個新版本號，合併進 `main` 後就會自動建 Release。兩個不一致時 PR 的 CI 會先失敗。
+- CI 裝的 Claude Code CLI 是固定版本（寫在 `ci.yml`）；面板用到新版 CLI 才有的 API 時，要一起升 `ci.yml` 裡的版本。
+
+### 仍要在本機跑的
+
+測試只驗邏輯，不開瀏覽器算圖，CI 也一樣。改了播放器或鏡頭模板時，請另外用 `examples/weather-board/storyboard.json` 實際算一次，看一下成片：
 
 ```bash
 node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-board/storyboard.json --style studio --out /tmp/demo-check --no-open
 ```
+
+要金鑰的功能（AI 配音等）也只能在本機用自己的金鑰實測。
 
 ## 開發時的幾條規則
 
