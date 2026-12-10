@@ -1,6 +1,7 @@
-// 口述簡報的旁白合成：組 Gemini／Azure／Fish Audio 的請求、把回應變成 WAV、估費用。
+// 口述簡報的旁白合成：組 Gemini／Azure／Fish Audio 的請求、把回應變成 WAV、估費用；本機語音見 local-tts/。
 // 金鑰只從環境變數讀，只放在請求標頭，不寫進任何檔案。
 import { createHash } from "node:crypto";
+import { installHint, localTtsStatus } from "./local-tts/assets.mjs";
 
 const GEMINI_STYLE = "natural and conversational, like giving a weekly progress update to colleagues";
 
@@ -27,16 +28,21 @@ export const PROVIDERS = {
     ],
   },
   fish: { label: "Fish Audio", sendTo: "Fish Audio", voices: [] },
+  // 在這台電腦上合成（PrimeTTS），文字不送出去；第一次用要下載模型（local-tts.mjs）
+  local: { label: "本機", sendTo: null, voices: [{ id: "xinran", label: "心然 女聲" }] },
 };
 export const VOICES = PROVIDERS.gemini.voices;
 
 /**
  * 這份分鏡表用哪一家、哪個聲音（不檢查金鑰，面板與 attachNarration 也用）。
+ * 供應商：分鏡表的 tts 優先；沒寫時見 defaultProvider。
  * 聲音：分鏡表的 voice（面板上選的）優先，其次各家的環境變數，都沒有用那一家的預設。
  * Gemini 的語氣說明照官方文件放 speech_metadata.style；口音靠選聲音決定，不寫在 style 裡。
  */
 export function resolveVoice(env, board = {}) {
-  const provider = board.tts || "gemini";
+  const provider = board.tts || defaultProvider(env);
+  // 本機目前只有一個聲音，分鏡表的 voice 由 voiceProblems 擋下別家的名字
+  if (provider === "local") return { provider, model: "primetts-v2", voice: PROVIDERS.local.voices[0].id, style: "" };
   if (provider === "azure") {
     return { provider, model: "azure-neural", voice: board.voice || env.AZURE_VOICE || PROVIDERS.azure.voices[0].id, style: "" };
   }
@@ -51,6 +57,9 @@ export function resolveVoice(env, board = {}) {
   };
 }
 
+/** 分鏡表沒寫 tts 時用哪一家：有 GEMINI_API_KEY 用 Gemini，否則用本機語音（不看 Azure、Fish Audio 的金鑰，那兩家要寫 tts 才用）。 */
+export const defaultProvider = (env) => (env.GEMINI_API_KEY ? "gemini" : "local");
+
 /** 選聲音並確認那一家的金鑰都設好了；缺什麼就說怎麼申請。 */
 export function pickVoice(env, board = {}) {
   const v = resolveVoice(env, board);
@@ -60,6 +69,10 @@ export function pickVoice(env, board = {}) {
   if (v.provider === "fish") {
     if (!env.FISH_API_KEY) throw new Error("Fish Audio 要 FISH_API_KEY：到 fish.audio 的 API 頁申請，設成環境變數再重跑。費用由那個帳號付");
     if (!v.voice) throw new Error("Fish Audio 要指定聲音：把聲音模型 id（例如自己複製的聲音）設成環境變數 FISH_VOICE，或寫在分鏡表的 voice");
+  }
+  if (v.provider === "local") {
+    const status = localTtsStatus(env);
+    if (!status.ready) throw new Error(installHint(status));
   }
   if (v.provider === "gemini" && !env.GEMINI_API_KEY) {
     throw new Error("沒有 GEMINI_API_KEY：到 Google AI Studio（aistudio.google.com）的 API keys 頁申請，設成環境變數再重跑。費用由金鑰的帳號付");
@@ -218,6 +231,11 @@ export function retryAfter(status, body, attempt) {
 
 /** 合成一段旁白，回傳 WAV。fetch、sleep 可以換成假的（測試用）。 */
 export async function synthesize(v, text, { env = process.env, fetch = globalThis.fetch, sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = () => {} } = {}) {
+  if (v.provider === "local") {
+    const { speakLocal } = await import("./local-tts/engine.mjs");
+    const { pcm, rate } = await speakLocal(text, { env });
+    return wav(pcm, rate);
+  }
   const { url, init } = ttsRequest(v, text, env);
   const name = PROVIDERS[v.provider]?.label ?? v.provider;
   for (let attempt = 0; ; attempt++) {
@@ -255,6 +273,7 @@ export function estimate(v, texts) {
   const chars = texts.reduce((n, t) => n + [...t.replace(/\s/g, "")].length, 0);
   const seconds = Math.round((chars / CHARS_PER_SECOND) * 10) / 10;
   if (v.provider === "azure") return { chars, seconds, usd: (chars * USD_PER_MILLION.azure) / 1e6 };
+  if (v.provider === "local") return { chars, seconds, usd: 0 };
   if (v.provider === "fish") {
     const bytes = texts.reduce((n, t) => n + Buffer.byteLength(t.replace(/\s/g, ""), "utf8"), 0);
     return { chars, seconds, usd: (bytes * USD_PER_MILLION.fish) / 1e6 };

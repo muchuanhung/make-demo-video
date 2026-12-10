@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // 口述簡報的旁白：把分鏡表裡每一頁的 narration 合成成音檔，存在分鏡表旁邊的 narration/。
-// 預設整份一次合成：每一頁都合成過（同樣的字、同樣的聲音）就不呼叫 API；有一頁改過就整份重新合成。
-// 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；預設 Gemini 的 Kore。各家的金鑰看 cuts/narrated-slides/cut.md。
+// 雲端預設整份一次合成：每一頁都合成過（同樣的字、同樣的聲音）就不呼叫 API；有一頁改過就整份重新合成。本機語音每頁各自合成。
+// 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；沒寫 tts 時有 GEMINI_API_KEY 用 Gemini，沒有用本機。各家的金鑰看 cuts/narrated-slides/cut.md。
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
 //   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。Azure 整份超過約 9 分鐘時不用加也會每頁合成。
-//   --json 說明改印成一行 { pending, report }（面板讀的；pending 是要合成幾段）。
+//   --json 說明改印成一行 { pending, report, provider, voice }（面板讀的；pending 是要合成幾段）。停下來時也先印 { provider, voice }，面板照它標出用哪一家。
+//   --provider 面板估價時用的那一家；這次挑到的不同（例如面板沒有金鑰、Claude 的 shell 有）就停下來，不合成。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
 import { deckTodo, dryRunReport, dryRunSummary, narrationJobs, perPageFor, pronounceProblems, splitDeck, spoken, voiceProblems } from "./narration.mjs";
-import { pickVoice, readWav, synthesize, toPcm, wav } from "./tts.mjs";
+import { PROVIDERS, defaultProvider, pickVoice, readWav, resolveVoice, synthesize, toPcm, wav } from "./tts.mjs";
 
 async function main() {
   const args = parseArgs(process.argv.slice(2), ["dry-run", "per-page", "json"]);
@@ -23,20 +24,27 @@ async function main() {
   const file = path.resolve(args.storyboard);
   const dir = path.dirname(file);
   const board = JSON.parse(await readFile(file, "utf8"));
+  const chosen = resolveVoice(process.env, board);
+  // 停下來時面板照 stdout 這行標出用的是哪一家（例如沒有金鑰、本機語音還沒裝），再顯示 stderr 的說明
+  const stop = (message) => {
+    if (args.json) console.log(JSON.stringify({ provider: chosen.provider, voice: chosen.voice }));
+    console.error(message);
+    process.exit(1);
+  };
   // 詞典寫錯時改寫出來的字不對（念法空白會把原文刪掉），合成了也要重付一次
   // 聲音名字寫錯也一樣：報價的聲音跟實際合成的對不上
-  const problems = [...pronounceProblems(board).problems, ...voiceProblems(board)];
-  if (problems.length) {
-    console.error(problems.join("\n"));
-    process.exit(1);
+  const problems = [...pronounceProblems(board).problems, ...voiceProblems(board, defaultProvider(process.env))];
+  if (problems.length) stop(problems.join("\n"));
+  if (args.provider && args.provider !== chosen.provider) {
+    const label = (id) => PROVIDERS[id]?.label ?? id;
+    stop(`面板估價時用的是${label(args.provider)}，這次會用 ${label(chosen.provider)}（合成時的環境變數跟面板不同，例如這個 shell 有 GEMINI_API_KEY）：沒有合成。請使用者在面板上重新估價，或在分鏡表寫 tts 指定要哪一家。`);
   }
 
   let voice;
   try {
     voice = pickVoice(process.env, board);
   } catch (err) {
-    console.error(err.message);
-    process.exit(1);
+    stop(err.message);
   }
   const jobs = narrationJobs(board, dir, voice);
   if (!jobs.length) {

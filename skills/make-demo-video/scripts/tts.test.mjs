@@ -139,7 +139,7 @@ const AZURE_ENV = { AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "eastasi
 const FISH_ENV = { FISH_API_KEY: "fish-secret", FISH_VOICE: "my-voice-id" };
 
 test("供應商：預設 Gemini；分鏡表的 tts 可以換成 Azure 或 Fish Audio，各自要自己的金鑰", () => {
-  assert.deepEqual(Object.keys(PROVIDERS), ["gemini", "azure", "fish"]);
+  assert.deepEqual(Object.keys(PROVIDERS), ["gemini", "azure", "fish", "local"]);
   assert.deepEqual(PROVIDERS.azure.voices.map((v) => [v.id, v.label]), [["zh-TW-HsiaoChenNeural", "HsiaoChen 女聲"], ["zh-TW-YunJheNeural", "YunJhe 男聲"]]);
   const az = pickVoice(AZURE_ENV, { tts: "azure" });
   assert.deepEqual([az.provider, az.voice, az.style], ["azure", "zh-TW-HsiaoChenNeural", ""]);
@@ -190,4 +190,17 @@ test("費用估算：Azure 照字數（每百萬字 15 美元）、Fish Audio �
   assert.equal(az.usd, (6 * 15) / 1e6);
   const fish = estimate({ provider: "fish" }, ["一二三四五六"]);
   assert.equal(fish.usd, (18 * 15) / 1e6, "中文一字 3 bytes");
+});
+
+test("本機語音：沒有金鑰、分鏡表也沒寫 tts 時用本機；還沒安裝時說要下載多少、怎麼裝；不用錢", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(`${tmpdir()}/local-tts-`);
+  const env = { MDV_LOCAL_TTS_DIR: dir };
+  assert.throws(() => pickVoice(env, {}), /本機語音還沒裝：第一次要下載約 \d+ MB.*裝好後佔約 \d+ MB[\s\S]*問過使用者後跑 node scripts\/local-tts\.mjs --install/);
+  assert.throws(() => pickVoice(env, { tts: "local" }), /local-tts\.mjs --install/);
+  assert.equal(pickVoice({ GEMINI_API_KEY: "g" }, {}).provider, "gemini", "有 Gemini 金鑰時照舊用 Gemini");
+  const v = { provider: "local", model: "primetts-v2", voice: "xinran", style: "" };
+  assert.equal(estimate(v, ["你好"]).usd, 0);
+  assert.notEqual(cacheKey(v, "你好"), cacheKey(pickVoice({ GEMINI_API_KEY: "g" }), "你好"));
 });

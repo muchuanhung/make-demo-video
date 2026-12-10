@@ -154,7 +154,7 @@ node <skill>/scripts/capture.mjs <網址> --out <out> --full --shots 1 --name st
 
 ### ③ 排分鏡
 
-**① 選的是口述簡報時**（`narrated-slides`），分鏡表寫好後要先合成旁白才能算圖，照它 `cut.md` 的「旁白」走：**使用者同意後才真的合成**（旁白文字會送到 Google、費用由使用者的金鑰付）。有面板時（有 `mcp__make-demo-video__show_options` 工具），面板會自己估費用、顯示「生成配音」按鈕：輸出 `③ 分鏡｜…請在右側面板看過預估費用後按「生成配音」` 就結束這一回合，不要自己問、也不要自己合成。沒有面板時先跑 `narrate.mjs --dry-run`，用 AskUserQuestion 問過使用者再合成；沒有 `GEMINI_API_KEY` 時把申請方式轉告使用者，停在這裡。旁白還沒合成時 `check.mjs`、`frames.mjs` 照字數估長度，只有 `render.mjs` 會擋下來。
+**① 選的是口述簡報時**（`narrated-slides`），分鏡表寫好後要先合成旁白才能算圖，照它 `cut.md` 的「旁白」走：**使用者同意後才真的合成**（用雲端時旁白文字會送到那一家、費用由使用者的金鑰付；沒有金鑰時用本機語音，不用錢、文字不送出去，但第一次要問過使用者才下載）。有面板時（有 `mcp__make-demo-video__show_options` 工具），面板會自己估費用、顯示「生成配音」按鈕：輸出 `③ 分鏡｜…請在右側面板看過預估費用後按「生成配音」` 就結束這一回合，不要自己問、也不要自己合成。沒有面板時先跑 `narrate.mjs --dry-run`，用 AskUserQuestion 問過使用者再合成；`--dry-run` 說選的那一家沒有金鑰、或本機語音還沒裝時，把那段話轉告使用者，停在這裡；本機語音的安裝照 `cut.md` 的「本機語音」問過才裝。旁白還沒合成時 `check.mjs`、`frames.mjs` 照字數估長度，只有 `render.mjs` 會擋下來。
 
 **① 選的是生成式剪法時**（`meta.json` 有 `"mode": "generate"`），③ ④ 改照該包 `cut.md` 的「概念」「逐拍」「做法」「檢查與修改」走：不寫 `storyboard.json`、不跑 `frames.mjs` 與 `render.mjs`，改寫 `<out>/beats.md` 與 `<out>/reel.html`，用 `signature.mjs` 檢查與算圖。
 
@@ -260,7 +260,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 | `插入一幕：在第 N 幕後面插入一句「…」` | 在第 N 幕後面插一幕給這句：挑合適的鏡頭模板與截圖，`heading` 用這句原文；**其他幕的畫面與字幕不動**，必要時微調其他幕秒數讓總長維持 ① 選的長度。訊息註明「script.md 已更新」就不要再改腳本，沒註明就把這句插進 `script.md` 同一個位置 | 輸出 `③ 分鏡｜…`，結束這一回合 |
 | `③ 概念選好了：…`（招牌片） | 照選的概念寫 `beats.md` 與 `reel.html`，跑 `signature.mjs beats` 直到檢查通過（見 `cut.md`）。訊息是「你來決定」時，從 `show_concepts` 給的概念挑最適合的，回覆裡說挑了哪個 | 輸出 `③ 概念｜…`、`③ 逐拍｜…`，結束這一回合 |
 | `改第 N 拍（t 秒）：…`（招牌片） | **只改 `reel.html` 裡第 N 拍那段**，其他拍不動；改完重跑 `signature.mjs beats` 直到檢查通過，面板會更新縮圖 | 輸出 `③ 逐拍｜…`，結束這一回合 |
-| `生成配音：使用者在面板上看過預估費用，同意合成 N 段旁白；跑 narrate.mjs --storyboard …`（口述簡報） | 使用者已經在面板上同意費用，**不要再問**：直接跑訊息裡的 `narrate.mjs` 指令（不加 `--dry-run`），再跑 `check.mjs --storyboard` 看時間與提醒；不要改分鏡表與腳本。今天的額度用完、或整份合成切不出每一頁時，把 `narrate.mjs` 的說明轉告使用者，照 `cut.md` 的「旁白」問過再重跑 | 輸出 `③ 旁白｜…`，結束這一回合（面板會重算縮圖，使用者確認後按「合成影片」） |
+| `生成配音：使用者在面板上看過預估費用，同意合成 N 段旁白；跑 narrate.mjs --storyboard … --provider …`（口述簡報） | 使用者已經在面板上同意費用，**不要再問**：直接跑訊息裡的 `narrate.mjs` 指令（不加 `--dry-run`，`--provider` 照抄）。它說估價時的那一家跟這次不同而停下來時，把說明轉告使用者、請他在面板上重新估價，不要拿掉 `--provider` 重跑；再跑 `check.mjs --storyboard` 看時間與提醒；不要改分鏡表與腳本。今天的額度用完、或整份合成切不出每一頁時，把 `narrate.mjs` 的說明轉告使用者，照 `cut.md` 的「旁白」問過再重跑 | 輸出 `③ 旁白｜…`，結束這一回合（面板會重算縮圖，使用者確認後按「合成影片」） |
 | `合成影片：逐拍分鏡板確認好了，照目前的 reel.html 算圖`（招牌片） | 不要改 `reel.html`，直接跑 `signature.mjs render <out>/reel.html`；它會產生 `demo.html` 結果頁並打開 | 輸出 `④ 算圖｜…` |
 | `① 改選：…；概念不變，照新設定改寫 reel.html`（招牌片） | 使用者改了比例或秒數：概念與腳本不變，照 `cut.md` 調整 `SIGNATURE` 的尺寸、長度與各拍時間，重跑 `signature.mjs beats` | 輸出 `① 剪法｜…`、`③ 逐拍｜…`，結束這一回合 |
 | `重畫第 N 幕：…` | 照冒號後的要求只改第 N 幕的畫面（`shot`、`image`、`to`、拍數等），`heading` 維持腳本原句；**其他幕不動**。要求是「換一個呈現方式」時，換一種鏡頭模板或換一頁截圖。改完跑 `check.mjs` | 輸出 `③ 分鏡｜…`，結束這一回合 |
@@ -288,7 +288,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 | `fast-tour` | 快節奏導覽 | 有網站可截圖的產品、作品集；README 的 12–20 秒動圖 |
 | `walkthrough` | 操作示範 | 有操作流程的網站或工具（搜尋、切換、一鍵複製）；示範「怎麼用」的 20–25 秒影片，16:9 |
 | `signature` | 招牌片（生成式） | 發表會、演講開場、社群上的品牌招牌片；不需要常常改版的一支片 |
-| `narrated-slides` | 口述簡報 | 週報、專案進度、功能說明這類「一個人講幾件事」的 1–3 分鐘影片，16:9；配 AI 旁白，要使用者自己的 `GEMINI_API_KEY` |
+| `narrated-slides` | 口述簡報 | 週報、專案進度、功能說明這類「一個人講幾件事」的 1–3 分鐘影片，16:9；配 AI 旁白：有 `GEMINI_API_KEY` 用 Gemini，沒有就用本機語音（第一次要問過才下載） |
 
 一般剪法只能組合現有的鏡頭模板，不寫新的動畫程式；同一份分鏡表永遠算出同一支片。
 
@@ -349,7 +349,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 - 低階幕別都可以加 `caption`（字幕）、`step`（上方標籤）、`tone`、`transition`（`cut`、`fade`、`slide`、`blur`、`wipe`、`push`、`zoom`、`flash`、`iris`）。
 - `focus`、`clicks` 的 `at` 是這一幕的進度（0–1），`x`、`y` 是圖片上的位置比例。
 
-**口述簡報的鏡頭模板**（`slide-` 開頭：標題頁 `slide-title`、條列頁 `slide-points`、數字頁 `slide-number`、時間軸頁 `slide-timeline`、進度環頁 `slide-progress`、引言頁 `slide-quote`、整頁簡報 `slide-image`）都多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）；各版型什麼時候用、要寫哪些欄位（`items`、`value`、`before`、`by`、`image`）看口述簡報的 `cut.md`。秒數、底部字幕（`subs`）、聲波（`wave`），以及條列、數字、時間軸節點、進度環在旁白念到時出現的時間，都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；所以畫面上的字要從旁白裡摘。這些鏡頭不套快節奏的規則，一頁最長 180 秒；各版型的其他檢查（節點數、字數、使用次數）見 `cut.md`。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`；也可以加 `tts`（`gemini` 預設、`azure`、`fish`）與 `voice`（例如 Gemini 的 `"Kore"` 女聲、`"Achird"` 男聲），面板 ④ 可以直接切換，各家的金鑰與聲音看口述簡報的 `cut.md`。
+**口述簡報的鏡頭模板**（`slide-` 開頭：標題頁 `slide-title`、條列頁 `slide-points`、數字頁 `slide-number`、時間軸頁 `slide-timeline`、進度環頁 `slide-progress`、引言頁 `slide-quote`、整頁簡報 `slide-image`）都多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）；各版型什麼時候用、要寫哪些欄位（`items`、`value`、`before`、`by`、`image`）看口述簡報的 `cut.md`。秒數、底部字幕（`subs`）、聲波（`wave`），以及條列、數字、時間軸節點、進度環在旁白念到時出現的時間，都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；所以畫面上的字要從旁白裡摘。這些鏡頭不套快節奏的規則，一頁最長 180 秒；各版型的其他檢查（節點數、字數、使用次數）見 `cut.md`。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`；也可以加 `tts`（`gemini`、`azure`、`fish`、`local`；沒寫時有 `GEMINI_API_KEY` 用 `gemini`，沒有用 `local`）與 `voice`（例如 Gemini 的 `"Kore"` 女聲、`"Achird"` 男聲），面板 ④ 可以直接切換，各家的金鑰與聲音看口述簡報的 `cut.md`。
 
 **操作示範的鏡頭模板**（`reveal`、`home`、`seek`、`burst`、`click`、`expand`、`focus`、`dock`）在 `scripts/walkthrough.mjs`，各自展開成下面的 `page` 幕；怎麼排、各寫哪些欄位看操作示範剪法的 `cut.md`。這些鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒），檢查是 `page` 幕自己的（運鏡、點擊、螢光筆、按按鈕）。
 

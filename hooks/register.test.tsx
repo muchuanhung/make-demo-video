@@ -1455,6 +1455,8 @@ test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配
 
   await ui.press({ key: 'narrate' })
   expect(submitted.at(-1)).toMatch(/^生成配音：使用者在面板上看過預估費用.*2 段.*narrate\.mjs --storyboard .*docs\/demo\/storyboard\.json/)
+  // 帶上估價時的那一家：Claude 的 shell 環境跟面板不同時 narrate.mjs 會停下來，不會換一家付費
+  expect(submitted.at(-1)).toMatch(/narrate\.mjs --storyboard \S+ --provider gemini，/)
 
   // 沒有「背景工作跑完」的事件，面板只能等這次工具呼叫的結果：narrate.mjs 一律改成在前景跑，逾時拉到 600 秒
   const framesSince = (n: number) => runs.slice(n).some(a => a.some(x => x.endsWith('frames.mjs')))
@@ -1497,6 +1499,25 @@ test('口述簡報：沒有 GEMINI_API_KEY 時顯示怎麼申請，不給生成�
   expect(await ui.find({ type: 'Text', text: /沒有 GEMINI_API_KEY/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('口述簡報：本機語音還沒裝時顯示要下載多少，供應商標在「本機」（照 narrate.mjs 說的，不是預設的 Gemini）', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, {
+    narrate: () => ({
+      exitCode: 1,
+      stdout: JSON.stringify({ provider: 'local', voice: 'xinran' }),
+      stderr: '本機語音還沒裝：第一次要下載約 394 MB（PrimeTTS 與 g2pW 模型、字表、onnxruntime-node），裝好後佔約 575 MB',
+    }),
+  })
+  await begin($)
+  await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /本機語音還沒裝/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'tts-local' }))?.text).toBe('● 本機')
+  expect((await ui.find({ type: 'Button', key: 'tts-gemini' }))?.text).toBe('○ Gemini')
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
   await ui.unmount()
 })
 
