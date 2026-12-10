@@ -1403,6 +1403,32 @@ test('口述簡報：匯入的簡報頁（slide-image）在分鏡卡顯示「整
   await ui.unmount()
 })
 
+test('口述簡報：數字、時間軸、進度環、引言頁在分鏡卡顯示版型名稱，長度跟著旁白；時間軸能改條列，其他三種只改小標、標題', async ($, on) => {
+  const fs = fakeFs(on)
+  engine(on, fs, { narrate: () => ({ exitCode: 0, stdout: DRY_TODO }) })
+  await begin($)
+  const said = NARR_BOARD.scenes[1].narration
+  const board = {
+    ...NARR_BOARD,
+    scenes: [
+      { shot: 'slide-number', kicker: '01', heading: '載入時間', before: '4 秒', value: '1.2 秒', narration: said },
+      { shot: 'slide-timeline', kicker: '02', heading: '下週計畫', items: ['週一：串接', '週五：交付'], narration: said },
+      { shot: 'slide-progress', kicker: '03', heading: '本季目標', value: '8／10', narration: said },
+      { shot: 'slide-quote', kicker: '04', heading: '不用再等了', by: 'Amy', narration: said },
+    ],
+  }
+  await writeBoth($, fs, board, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+  for (const label of ['數字頁', '時間軸頁', '進度環頁', '引言頁']) expect(await ui.find({ type: 'Text', text: new RegExp(label) })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'longer-0' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'edit-items-1' })).toBeTruthy()
+  for (const i of [0, 2, 3]) {
+    expect(await ui.find({ type: 'Button', key: `edit-heading-${i}` })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: `edit-items-${i}` })).toBeFalsy()
+  }
+  await ui.unmount()
+})
+
 test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配音」，按下交給 Claude；合成完才能合成影片', async ($, on) => {
   const fs = fakeFs(on)
   let synthesized = false

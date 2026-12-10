@@ -40,7 +40,7 @@ async function main() {
   }
   const jobs = narrationJobs(board, dir, voice);
   if (!jobs.length) {
-    console.error("分鏡表裡沒有要念的旁白（slide-title、slide-points 幕的 narration）。");
+    console.error("分鏡表裡沒有要念的旁白（slide- 開頭的幕的 narration）。");
     process.exit(1);
   }
   console.log(args.json ? JSON.stringify(dryRunSummary(jobs, voice, { perPage: asked })) : dryRunReport(jobs, voice, { perPage: asked }));

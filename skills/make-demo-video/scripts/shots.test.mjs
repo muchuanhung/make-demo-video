@@ -1,7 +1,7 @@
 // 鏡頭模板展開與自動檢查的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandShots, lintShots, findAnchor, readingUnits, holdNeeded } from "./shots.mjs";
+import { expandShots, lintShots, findAnchor, readingUnits, holdNeeded, timelineNode } from "./shots.mjs";
 
 const anchors = {
   "home.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }, { text: "寫下來，才算真的想過。", y: 0.62 }],
@@ -291,4 +291,85 @@ test("口述簡報：條列頁少了 items、多於 5 項都要說", () => {
   assert.match(expand([{ shot: "slide-points", heading: "本週", narration: "x", seconds: 3 }]).problems.join(), /少了 items/);
   const many = expand([{ shot: "slide-points", heading: "本週", items: ["1", "2", "3", "4", "5", "6"], narration: "x", seconds: 3 }]);
   assert.match(lintShots(many).map((w) => w.message).join(), /6 項.*最多 5 項/);
+});
+
+test("口述簡報版型：數字頁展開成 number 幕，value 照 stat 的格式跳動、從 before 的數字開始；看不懂的數字要說", () => {
+  const { scenes, rows, problems } = expand([
+    { shot: "slide-number", kicker: "02 — 成效", heading: "Dashboard 載入時間", before: "4 秒", value: "1.2 秒", narration: "從 4 秒降到 1.2 秒。", seconds: 6, beforeAt: 1.1, valueAt: 2.4 },
+  ]);
+  assert.deepEqual(problems, []);
+  assert.equal(scenes[0].kind, "number");
+  assert.equal(scenes[0].value, "1.2 秒");
+  assert.equal(scenes[0].before, "4 秒");
+  assert.deepEqual(scenes[0].count, { prefix: "", to: 1.2, decimals: 1, group: false, suffix: " 秒", from: 4 });
+  assert.deepEqual([scenes[0].beforeAt, scenes[0].valueAt], [1.1, 2.4], "念到 before、value 的時間原樣帶給播放器");
+  assert.equal(scenes[0].narrated, true, "播放器照 narrated 畫頁尾、分頁進度");
+  assert.ok(rows[0].narrated);
+
+  const alone = expand([{ shot: "slide-number", heading: "新增會員", value: "1,534", narration: "x", seconds: 3 }]).scenes[0];
+  assert.equal(alone.count.from, 0, "沒有 before 時從 0 開始跳");
+  assert.equal(alone.before, undefined);
+  assert.match(expand([{ shot: "slide-number", heading: "a", value: "很多", narration: "x", seconds: 3 }]).problems.join(), /value「很多」看不懂/);
+  assert.match(expand([{ shot: "slide-number", heading: "a", value: "1.2 秒", before: "四秒", narration: "x", seconds: 3 }]).problems.join(), /before「四秒」看不懂/, "before 不會悄悄從 0 開始跳");
+  assert.match(expand([{ shot: "slide-number", heading: "a", narration: "x", seconds: 3 }]).problems.join(), /少了 value/);
+});
+
+test("timelineNode：全形冒號前是日期；半形冒號在數字中間（10:30）不算；沒有冒號整項是事項", () => {
+  assert.deepEqual(timelineNode("週一：串接 Stripe"), { date: "週一", text: "串接 Stripe" });
+  assert.deepEqual(timelineNode("週五: 交付"), { date: "週五", text: "交付" });
+  assert.deepEqual(timelineNode("10:30：開會"), { date: "10:30", text: "開會" });
+  assert.deepEqual(timelineNode("12/9 10:30 上線"), { date: "", text: "12/9 10:30 上線" });
+  assert.deepEqual(timelineNode("2025: 上線"), { date: "2025", text: "上線" }, "只有一邊是數字的半形冒號照拆");
+  assert.deepEqual(timelineNode("Q3:交付"), { date: "Q3", text: "交付" });
+  assert.deepEqual(timelineNode("之後再說"), { date: "", text: "之後再說" });
+  assert.deepEqual(timelineNode("說明：A：B"), { date: "說明", text: "A：B" }, "只拆第一個冒號，後面的冒號照原樣");
+});
+
+test("口述簡報版型：時間軸頁展開成 timeline 幕，節點最多 5 個、至少 2 個", () => {
+  const { scenes, problems } = expand([
+    { shot: "slide-timeline", heading: "下週計畫", items: ["週一：串接 Stripe", "週五：交付測試版"], narration: "週一串接，週五交付。", seconds: 5, itemsAt: [0.5, 2] },
+  ]);
+  assert.deepEqual(problems, []);
+  assert.equal(scenes[0].kind, "timeline");
+  assert.deepEqual(scenes[0].items, ["週一：串接 Stripe", "週五：交付測試版"]);
+  assert.deepEqual(scenes[0].itemsAt, [0.5, 2]);
+  assert.deepEqual(scenes[0].nodes, [{ date: "週一", text: "串接 Stripe" }, { date: "週五", text: "交付測試版" }], "日期與事項由 timelineNode 拆好給播放器");
+  assert.match(expand([{ shot: "slide-timeline", heading: "a", narration: "x", seconds: 3 }]).problems.join(), /少了 items/);
+  const many = expand([{ shot: "slide-timeline", heading: "a", items: ["1", "2", "3", "4", "5", "6"], narration: "x", seconds: 3 }]);
+  assert.match(lintShots(many).map((w) => w.message).join(), /時間軸有 6 個節點，最多 5 個/);
+  const one = expand([{ shot: "slide-timeline", heading: "a", items: ["1"], narration: "x", seconds: 3 }]);
+  assert.match(lintShots(one).map((w) => w.message).join(), /時間軸只有 1 個節點/);
+});
+
+test("口述簡報版型：進度環頁展開成 ring 幕，value 寫成「8／10」或「80%」，算出比例；超過 100% 或看不懂要說", () => {
+  const ring = (value) => expand([{ shot: "slide-progress", heading: "本季目標", value, narration: "x", seconds: 3 }]);
+  assert.deepEqual(ring("8／10").problems, []);
+  assert.equal(ring("8／10").scenes[0].kind, "ring");
+  assert.equal(ring("8／10").scenes[0].ratio, 0.8);
+  assert.equal(ring("3/4").scenes[0].ratio, 0.75);
+  assert.equal(ring("80%").scenes[0].ratio, 0.8);
+  assert.equal(ring("12.5%").scenes[0].ratio, 0.125);
+  assert.match(ring("12/10").problems.join(), /value「12\/10」.*0% 到 100%/);
+  assert.match(ring("快完成了").problems.join(), /value「快完成了」看不懂/);
+  assert.match(expand([{ shot: "slide-progress", heading: "a", narration: "x", seconds: 3 }]).problems.join(), /少了 value/);
+});
+
+test("口述簡報版型：引言頁展開成 quote 幕，heading 是引言、by 是說話的人", () => {
+  const { scenes, problems } = expand([{ shot: "slide-quote", heading: "這版快多了", by: "小美（客服）", narration: "小美說，這版快多了。", seconds: 4 }]);
+  assert.deepEqual(problems, []);
+  assert.equal(scenes[0].kind, "quote");
+  assert.equal(scenes[0].by, "小美（客服）");
+  assert.match(expand([{ shot: "slide-quote", heading: "a", narration: "x", seconds: 3 }]).problems.join(), /少了 by/);
+});
+
+test("口述簡報版型：同一種新版型最多用兩次、不連續用；引言最多 30 字；條列頁不受限", () => {
+  const page = (shot, extra = {}) => ({ shot, heading: "a", narration: "x", seconds: 3, ...extra });
+  const num = (v) => page("slide-number", { value: v });
+  const msgs = (scenes) => lintShots(expand(scenes)).map((w) => w.message).join("\n");
+  assert.equal(msgs([num("1"), page("slide-points", { items: ["a"] }), num("2")]), "", "隔開的兩次可以");
+  assert.match(msgs([num("1"), page("slide-points", { items: ["a"] }), num("2"), page("slide-points", { items: ["b"] }), num("3")]), /第 5 幕：數字頁用了 3 次，同一種最多 2 次/);
+  assert.match(msgs([num("1"), num("2")]), /第 2 幕：跟前一頁都是數字頁/);
+  const points = Array.from({ length: 4 }, () => page("slide-points", { items: ["a"] }));
+  assert.equal(msgs(points), "", "條列頁可以連續、可以很多次");
+  assert.match(msgs([page("slide-quote", { by: "Amy", heading: "這".repeat(31) })]), /引言 31 個字，最多 30 字/);
 });

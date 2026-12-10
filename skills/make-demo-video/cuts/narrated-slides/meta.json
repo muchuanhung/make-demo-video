@@ -2,7 +2,7 @@
   "id": "narrated-slides",
   "version": 1,
   "name": "口述簡報",
-  "description": "I人救星：不想對著鏡頭講話，也能把週報做成有人聲的影片。一頁一頁的簡報配上 AI 旁白：標題頁、條列頁，條列在旁白念到時出現，底部跟著字幕。每頁的長度跟著旁白走，不跟節拍。旁白用 Gemini 合成，要使用者自己的金鑰。",
+  "description": "I人救星：不想對著鏡頭講話，也能把週報做成有人聲的影片。一頁一頁的簡報配上 AI 旁白：標題頁之後照內容用條列、數字、時間軸、進度環或引言，在旁白念到時出現，底部跟著字幕。每頁的長度跟著旁白走，不跟節拍。旁白用 Gemini 合成，要使用者自己的金鑰。",
   "suits": "I人救星：週報、專案進度、功能說明這類「一個人講幾件事」的影片，給沒辦法即時參加的人看；1–3 分鐘",
   "needs": "使用者打的條列或一段文字（要講的幾件事），或做好的簡報（PDF 或每頁一張圖）；以及 GEMINI_API_KEY",
   "defaults": {
@@ -10,5 +10,5 @@
     "seconds": 60
   },
   "aspects": ["16:9"],
-  "shots": ["slide-title", "slide-points", "slide-image"]
+  "shots": ["slide-title", "slide-points", "slide-number", "slide-timeline", "slide-progress", "slide-quote", "slide-image"]
 }

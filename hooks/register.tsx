@@ -187,10 +187,15 @@ const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[
   // 口述簡報：長度跟著旁白走，沒有拍數；edits 是畫面上有、面板能分開改的字
   'slide-title': { label: '標題頁', edits: ['kicker', 'heading'] },
   'slide-points': { label: '條列頁', edits: ['kicker', 'heading', 'items'] },
+  // value、before 要跟旁白一起改（找不到時 check.mjs 會提醒），by 是說話的人；這幾個都不給面板單獨改
+  'slide-number': { label: '數字頁', edits: ['kicker', 'heading'] },
+  'slide-timeline': { label: '時間軸頁', edits: ['kicker', 'heading', 'items'] },
+  'slide-progress': { label: '進度環頁', edits: ['kicker', 'heading'] },
+  'slide-quote': { label: '引言頁', edits: ['kicker', 'heading'] },
   // 整頁簡報的字在圖上，heading 不畫出來，所以不給改字
   'slide-image': { label: '整頁簡報' },
 }
-/** 口述簡報的旁白頁：跟 narration.mjs、player.js 同一條規則（shot 是 slide- 開頭） */
+/** 口述簡報的旁白頁：shots.mjs 標了 narrated 的鏡頭都是 slide- 開頭（panel-lists.test.mjs 對照） */
 const isNarrated = (shot: string) => shot.startsWith('slide-')
 /** 指令裡用 node 執行 narrate.mjs（cat、grep 讀它的原始碼不算） */
 const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?narrate\.mjs\b/
