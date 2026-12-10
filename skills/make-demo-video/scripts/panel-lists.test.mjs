@@ -95,3 +95,12 @@ test("面板的 SHOTS 跟 shots.mjs 的 SHOTS 一樣：每個鏡頭都有、名�
   assert.match(panel, /const isNarrated = \(shot: string\) => shot\.startsWith\('slide-'\)/, "面板照 slide- 開頭認旁白頁");
   for (const [id, def] of Object.entries(SHOTS)) assert.equal(id.startsWith("slide-"), Boolean(def.narrated), `${id}：narrated 跟 slide- 開頭要一致`);
 });
+
+test("面板認「跑完了」的那句話，narrate.mjs 與 local-tts.mjs 真的會印：改措辭時面板的按鈕才不會卡住", { skip }, () => {
+  const said = (script) => readFileSync(new URL(`./${script}`, import.meta.url), "utf8");
+  for (const [flag, script] of [["narrated", "narrate.mjs"], ["installed", "local-tts.mjs"]]) {
+    const m = panel.match(new RegExp(`const ${flag} =[\\s\\S]*?\\.includes\\('([^']+)'\\)`));
+    assert.ok(m, `面板裡找不到 const ${flag} 認的那句話`);
+    assert.ok(said(script).includes(m[1]), `面板等 ${script} 印「${m[1]}」，但 ${script} 沒有這句`);
+  }
+});

@@ -199,6 +199,8 @@ const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[
 const isNarrated = (shot: string) => shot.startsWith('slide-')
 /** 指令裡用 node 執行 narrate.mjs（cat、grep 讀它的原始碼不算） */
 const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?narrate\.mjs\b/
+/** 指令裡用 node 跑 local-tts.mjs --install（下載本機語音；只看狀態不算） */
+const INSTALL_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?local-tts\.mjs\b[^;&|]*\s--install\b/
 
 /** 分鏡表沒寫 beat、也查不到剪法預設時一拍幾秒：跟 scripts/shots.mjs 的 DEFAULT_BEAT 一致（panel-lists.test.mjs 會對照）。 */
 const DEFAULT_BEAT = 0.4
@@ -547,14 +549,19 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
     // 挑不到聲音時（沒有金鑰、本機語音還沒裝）narrate.mjs 仍在 stdout 印出用哪一家
     const said = (() => {
       try {
-        return JSON.parse(stdout) as { provider?: unknown; voice?: unknown }
+        return JSON.parse(stdout) as { provider?: unknown; voice?: unknown; install?: { mb?: unknown; diskMb?: unknown } }
       } catch {
         return {}
       }
     })()
     const used = typeof said.provider === 'string' && PROVIDERS.some(p => p.id === said.provider) ? said.provider : provider
     const voice = used === provider ? fallback : typeof said.voice === 'string' && said.voice ? said.voice : null
-    return { pending: null, report, provider: used, voice }
+    const mb = said.install?.mb
+    const diskMb = said.install?.diskMb
+    const install = typeof mb === 'number' && typeof diskMb === 'number' ? { mb, diskMb } : null
+    // narrate.mjs 的說明是寫給 Claude 的（問過使用者再跑指令）；面板下面就有下載按鈕，只說要下載多少
+    const shown = install ? `本機語音還沒裝：要下載約 ${install.mb} MB（裝好後約 ${install.diskMb} MB）` : report
+    return { pending: null, report: shown, provider: used, voice, install }
   }
   try {
     const res = await $.process.run(
@@ -567,7 +574,13 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
     if (typeof v.pending !== 'number' || typeof v.report !== 'string') throw new Error('narrate.mjs --dry-run --json 的輸出看不懂')
     // 分鏡表沒寫 tts 時，實際用哪一家看金鑰（沒有金鑰用本機），以 narrate.mjs 說的為準
     const used = typeof v.provider === 'string' && PROVIDERS.some(p => p.id === v.provider) ? v.provider : provider
-    return { pending: v.pending, report: v.report.trim(), provider: used, voice: typeof v.voice === 'string' && v.voice ? v.voice : fallback }
+    return {
+      pending: v.pending,
+      report: v.report.trim(),
+      provider: used,
+      voice: typeof v.voice === 'string' && v.voice ? v.voice : fallback,
+      install: null,
+    }
   } catch (err) {
     return fail(`估不出旁白費用：${reason(err)}`)
   }
@@ -997,9 +1010,11 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     // 指令裡的相對路徑照「執行前」的工作目錄解析（指令裡的 cd 會留到之後）
     const base = await $.session.cwd().catch(() => cwd)
-    // 沒有「背景工作跑完」的事件：narrate.mjs 一律在前景跑，面板才等得到「旁白合成完成」
-    const runsNarrate = e.tool === 'Bash' && NARRATE_RUN.test(String((e as unknown as { command?: string }).command ?? ''))
-    const ran = await next(runsNarrate ? ({ ...e, run_in_background: false, timeout: 600_000 } as typeof e) : e)
+    // 沒有「背景工作跑完」的事件：narrate.mjs 與本機語音安裝一律在前景跑，面板才等得到它們跑完
+    const command = e.tool === 'Bash' ? String((e as unknown as { command?: string }).command ?? '') : ''
+    const runsNarrate = NARRATE_RUN.test(command)
+    const runsInstall = INSTALL_RUN.test(command)
+    const ran = await next(runsNarrate || runsInstall ? ({ ...e, run_in_background: false, timeout: 600_000 } as typeof e) : e)
     const r = await read($, run)
     if (!r.isActive) {
       const skill = String((e as unknown as { skill?: string }).skill ?? '')
@@ -1041,7 +1056,6 @@ export const register: Register = on => {
       const m = blob.match(/([\w.~/-]*\/)?(?:script\.md|storyboard\.json)/)
       if (m) await update($, run, x => ({ ...x, out: resolveIn(base, (m[1] ?? '').replace(/\/+$/, '') || '.') }))
     }
-    const command = String((e as unknown as { command?: string }).command ?? '')
     if (e.tool === 'Bash' && /render\.mjs/.test(command) && !('deny' in ran && ran.deny)) {
       const output = JSON.stringify((ran as { result?: unknown }).result ?? '')
       const took = output.match(/花了 ([\d.]+) 秒/)
@@ -1103,10 +1117,15 @@ export const register: Register = on => {
       runsNarrate &&
       !('deny' in ran && ran.deny) &&
       JSON.stringify((ran as { result?: unknown }).result ?? '').includes('旁白合成完成')
-    if (narrated) await update($, run, x => ({ ...x, ...staleFrames() }))
+    // 本機語音裝好了：重估旁白，按鈕換成「生成配音」
+    const installed =
+      runsInstall &&
+      !('deny' in ran && ran.deny) &&
+      JSON.stringify((ran as { result?: unknown }).result ?? '').includes('本機語音裝好了')
+    if (narrated || installed) await update($, run, x => ({ ...x, ...staleFrames() }))
     await refresh($, adopted, adopted || (editedBoard && /"cut"/.test(String(edit.new_string ?? ''))))
     // Claude 改了分鏡表（含 Edit 工具）：重算分鏡縮圖。process.run 等待的時間不算進這個 hook 的時間預算。
-    const touchedBoard = wroteBoard || editedBoard || narrated
+    const touchedBoard = wroteBoard || editedBoard || narrated || installed
     if (touchedBoard || styleChanged || (adopted && (await framesStale($)))) await regenFrames($)
     return ran
   }).catch(($, e, next) => next(e))
@@ -1799,6 +1818,20 @@ export const register: Register = on => {
                   onPress={() =>
                     ask(
                       `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')} --provider ${r.narration?.provider ?? 'gemini'}，不用再問`,
+                    )
+                  }
+                />
+              </Box>
+            ) : null}
+            {r.narration?.install && r.out ? (
+              <Box>
+                <Button
+                  key="install-local"
+                  label={`⬇ 下載本機語音（約 ${r.narration.install.mb} MB）`}
+                  variant="primary"
+                  onPress={() =>
+                    ask(
+                      `下載本機語音：使用者在面板上同意下載約 ${r.narration?.install?.mb} MB（裝好後約 ${r.narration?.install?.diskMb} MB）；跑 local-tts.mjs --install，不用再問`,
                     )
                   }
                 />
