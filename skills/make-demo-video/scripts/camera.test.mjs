@@ -100,6 +100,14 @@ test("planCamera：to 寫成陣列時幾段字一起入鏡，縮放限制在放�
   assert.match(run([{ at: 0, dur: 1, to: ["高雄市", "台南市"] }]).problems.join(), /找不到「台南市」/);
 });
 
+test("planCamera：to 的陣列必須至少有一段錨點文字", () => {
+  for (const to of [[], ["高雄市", null], ["高雄市", " "]]) {
+    const { problems, keys } = plan({ camera: [{ at: 0, dur: 1, to, zoom: 2 }] });
+    assert.match(problems.join(), /第 1 個運鏡.*to.*至少一段.*文字/);
+    assert.ok(keys.every(({ x, y, z }) => [x, y, z].every(Number.isFinite)));
+  }
+});
+
 test("planCamera：同一時間兩個運鏡就擋下來", () => {
   const { problems } = plan({ camera: [{ at: 0, dur: 2, zoom: 2 }, { at: 1, dur: 1, x: 0.8 }] });
   assert.match(problems.join(), /重疊.*同一時間只能有一種運鏡/);
