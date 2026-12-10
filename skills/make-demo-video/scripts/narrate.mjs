@@ -5,12 +5,14 @@
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
 //   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。Azure 整份超過約 9 分鐘時不用加也會每頁合成。
-//   --json 說明改印成一行 { pending, report, provider, voice }（面板讀的；pending 是要合成幾段）。停下來時也先印 { provider, voice }，面板照它標出用哪一家。
+//   --json 說明改印成一行 { pending, report, provider, voice }（面板讀的；pending 是要合成幾段）。停下來時也先印 { provider, voice, install }，面板照它標出用哪一家；
+//   install 是 { mb, diskMb }（要下載幾 MB、裝好後佔幾 MB），只在本機語音還沒裝時有。
 //   --provider 面板估價時用的那一家；這次挑到的不同（例如面板沒有金鑰、Claude 的 shell 有）就停下來，不合成。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
+import { localTtsStatus } from "./local-tts/assets.mjs";
 import { deckTodo, dryRunReport, dryRunSummary, narrationJobs, perPageFor, pronounceProblems, splitDeck, spoken, voiceProblems } from "./narration.mjs";
 import { PROVIDERS, defaultProvider, pickVoice, readWav, resolveVoice, synthesize, toPcm, wav } from "./tts.mjs";
 
@@ -27,7 +29,11 @@ async function main() {
   const chosen = resolveVoice(process.env, board);
   // 停下來時面板照 stdout 這行標出用的是哪一家（例如沒有金鑰、本機語音還沒裝），再顯示 stderr 的說明
   const stop = (message) => {
-    if (args.json) console.log(JSON.stringify({ provider: chosen.provider, voice: chosen.voice }));
+    if (args.json) {
+      const local = chosen.provider === "local" ? localTtsStatus(process.env) : null;
+      const install = local && !local.ready ? { mb: local.mb, diskMb: local.diskMb } : undefined;
+      console.log(JSON.stringify({ provider: chosen.provider, voice: chosen.voice, install }));
+    }
     console.error(message);
     process.exit(1);
   };

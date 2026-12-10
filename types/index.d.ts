@@ -83,7 +83,14 @@ export type Run = {
    * provider 是分鏡表的 tts（沒寫是 gemini），估不出來時也有，面板才能換回來。
    * voice 估得出來時是 narrate.mjs 會用的聲音（含 GEMINI_VOICE、FISH_VOICE）；估不出來時照分鏡表的 voice，沒寫就是那一家的第一個聲音。Fish Audio 估不出來、分鏡表又沒寫 voice 時是 null。
    */
-  narration: { pending: number | null; report: string; provider: string; voice: string | null } | null
+  narration: {
+    pending: number | null
+    report: string
+    provider: string
+    voice: string | null
+    /** 本機語音還沒裝時要下載多少（narrate.mjs --json 停下來時給的），面板照它畫「下載本機語音」；其他情況是 null */
+    install: { mb: number; diskMb: number } | null
+  } | null
 }
 
 declare module 'claude-code' {

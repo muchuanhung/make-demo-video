@@ -25,6 +25,7 @@ async function main() {
   }
   const started = Date.now();
   const s = await installLocalTts({ npm, readLocal: (f) => readFile(f), log: (m) => console.log(m) });
+  // 面板（hooks/register.tsx）認「本機語音裝好了」這幾個字重估旁白（panel-lists.test.mjs 會對照）
   console.log(`本機語音裝好了（${s.dir}），花了 ${Math.round((Date.now() - started) / 1000)} 秒。`);
 }
 

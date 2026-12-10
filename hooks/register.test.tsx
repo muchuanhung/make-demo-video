@@ -1497,27 +1497,60 @@ test('口述簡報：沒有 GEMINI_API_KEY 時顯示怎麼申請，不給生成�
   await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: /沒有 GEMINI_API_KEY/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'install-local' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
   await ui.unmount()
 })
 
-test('口述簡報：本機語音還沒裝時顯示要下載多少，供應商標在「本機」（照 narrate.mjs 說的，不是預設的 Gemini）', async ($, on) => {
+test('口述簡報：本機語音還沒裝時顯示要下載多少、給「下載本機語音」，供應商標在「本機」（照 narrate.mjs 說的，不是預設的 Gemini）', async ($, on) => {
   const fs = fakeFs(on)
-  engine(on, fs, {
-    narrate: () => ({
-      exitCode: 1,
-      stdout: JSON.stringify({ provider: 'local', voice: 'xinran' }),
-      stderr: '本機語音還沒裝：第一次要下載約 394 MB（PrimeTTS 與 g2pW 模型、字表、onnxruntime-node），裝好後佔約 575 MB',
-    }),
+  let installed = false
+  // Claude 的 Bash 輸出：前景跑完 local-tts.mjs --install 才印「本機語音裝好了」
+  const toolStdout = (command: string) =>
+    /run-in-bg/.test(command) ? 'Command running in background with ID: b1' : /local-tts\.mjs --install/.test(command) ? '本機語音裝好了（/c），花了 15 秒。' : ''
+  const { submitted, runs, tools } = engine(on, fs, {
+    toolStdout,
+    narrate: () =>
+      installed
+        ? { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(DRY_TODO), provider: 'local', voice: 'xinran' }) }
+        : {
+            exitCode: 1,
+            stdout: JSON.stringify({ provider: 'local', voice: 'xinran', install: { mb: 394, diskMb: 575 } }),
+            // narrate.mjs 真的印兩行：第二行叫 Claude 問過再裝，面板已經有按鈕，不能顯示這一行
+            stderr:
+              '本機語音還沒裝：第一次要下載約 394 MB（PrimeTTS 與 g2pW 模型、字表、onnxruntime-node），裝好後佔約 575 MB，放在 /c。\n問過使用者後跑 node scripts/local-tts.mjs --install；不想下載的話，設定 GEMINI_API_KEY 改用 Gemini（到 Google AI Studio 申請）。',
+          },
   })
   await begin($)
   await writeBoth($, fs, NARR_BOARD, NARR_SCRIPT)
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /本機語音還沒裝/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /本機語音還沒裝：要下載約 394 MB（裝好後約 575 MB）/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /問過使用者後跑/ })).toBeFalsy()
   expect((await ui.find({ type: 'Button', key: 'tts-local' }))?.text).toBe('● 本機')
   expect((await ui.find({ type: 'Button', key: 'tts-gemini' }))?.text).toBe('○ Gemini')
   expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect((await ui.find({ type: 'Button', key: 'install-local' }))?.text).toBe('⬇ 下載本機語音（約 394 MB）')
+
+  await ui.press({ key: 'install-local' })
+  expect(submitted.at(-1)).toMatch(/^下載本機語音：使用者在面板上同意下載約 394 MB（裝好後約 575 MB）；跑 local-tts\.mjs --install，不用再問/)
+
+  // 跟生成配音一樣在前景跑、逾時拉到 600 秒；裝好後重估，出現「生成配音」
+  installed = true
+  const before = runs.length
+  await $.tool.call({ tool: 'Bash', command: 'node /x/skills/make-demo-video/scripts/local-tts.mjs --install', run_in_background: true })
+  expect(tools.at(-1)).toMatchObject({ run_in_background: false, timeout: 600_000 })
+  await ui.redraw()
+  expect(runs.slice(before).some(a => a.some(x => x.endsWith('narrate.mjs')))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'install-local' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeTruthy()
+
+  // 只看狀態、沒跑完（背景）都不重估
+  for (const command of ['node /x/skills/make-demo-video/scripts/local-tts.mjs', 'node local-tts.mjs --install # run-in-bg']) {
+    const n = runs.length
+    await $.tool.call({ tool: 'Bash', command })
+    expect(runs.slice(n).some(a => a.some(x => x.endsWith('narrate.mjs')))).toBe(false)
+  }
   await ui.unmount()
 })
 

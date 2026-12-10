@@ -545,7 +545,8 @@ test("narrate.mjs --dry-run --json：挑不到聲音（本機語音還沒裝）�
   const r = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "", MDV_LOCAL_TTS_DIR: path.join(dir, "empty") });
   assert.equal(r.code, 1);
   assert.match(r.stderr, /本機語音還沒裝/);
-  assert.deepEqual(JSON.parse(r.stdout), { provider: "local", voice: "xinran" });
+  const said = JSON.parse(r.stdout);
+  assert.deepEqual([said.provider, said.voice], ["local", "xinran"]);
 });
 
 test("voiceProblems：沒寫 tts 時照實際會用的那一家檢查（沒有金鑰時是本機）", () => {
@@ -573,4 +574,16 @@ test("narrate.mjs --dry-run --json：分鏡表寫錯而停下來時也在 stdout
   const r = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "", MDV_LOCAL_TTS_DIR: path.join(dir, "empty") });
   assert.equal(r.code, 1);
   assert.equal(JSON.parse(r.stdout).provider, "local");
+});
+
+test("narrate.mjs --dry-run --json：本機語音還沒裝時 stdout 帶上要下載多少（面板的下載按鈕用）；雲端缺金鑰時不帶", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-install-"));
+  const board = path.join(dir, "storyboard.json");
+  await writeFile(board, JSON.stringify({ scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
+  const local = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "", MDV_LOCAL_TTS_DIR: path.join(dir, "empty") });
+  const { install } = JSON.parse(local.stdout);
+  assert.ok(install.mb > 0 && install.diskMb > install.mb, local.stdout);
+  await writeFile(board, JSON.stringify({ tts: "gemini", scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
+  const cloud = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "" });
+  assert.equal(JSON.parse(cloud.stdout).install, undefined);
 });
