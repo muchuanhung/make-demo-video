@@ -16,7 +16,7 @@ export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url
 export const STYLES_DIR = path.join(SKILL_DIR, "styles");
 const CUTS_DIR = path.join(SKILL_DIR, "cuts");
 
-export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "points", "outro", "stat", "page", "image"];
+export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "points", "outro", "stat", "page", "image", "number", "timeline", "ring", "quote"];
 export const TONES = ["base", "invert", "accent"];
 export const TRANSITIONS = ["cut", "fade", "slide", "blur", "wipe", "push", "zoom", "flash", "iris", "pan"];
 export const LAYOUTS = ["right", "left", "big"];

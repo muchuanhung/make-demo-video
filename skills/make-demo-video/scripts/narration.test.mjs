@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { PAD, planSlide, splitSubs } from "./narration.mjs";
+import { PAD, planSlide, slideCues, splitSubs, spoken } from "./narration.mjs";
 
 test("字幕：照句號切；太長的句子再照逗號切；位置用不含空白標點的字數算", () => {
   const subs = splitSubs("本週完成三件事：首頁改版上線、付款流程修正，還有 iOS 版的推播通知。下週開始串接 Stripe。");
@@ -82,7 +82,7 @@ test("attachNarration：整頁簡報（slide-image）也是旁白頁，沒有條
   const { problems, clips } = await attachNarration(board, dir);
   assert.deepEqual(problems, []);
   assert.equal(board.scenes[0].seconds, PAD.before + 2.5 + PAD.after);
-  assert.deepEqual(board.scenes[0].itemsAt, []);
+  assert.equal(board.scenes[0].itemsAt, undefined, "沒有要等旁白念到的東西");
   assert.equal(board.scenes[0].subs[0].text, "營收成長兩成。");
   assert.ok(board.scenes[0].wave.levels.length > 0);
   assert.deepEqual(clips.map((c) => c.row), [0]);
@@ -476,4 +476,49 @@ test("attachNarration：算圖時的 FISH_VOICE、GEMINI_VOICE 跟合成時不�
   process.env.GEMINI_VOICE = "Achird";
   assert.equal((await attachNarration({ tts: "gemini", scenes: [{ ...page }] }, gemini)).missing.length, 0);
   assert.equal((await attachNarration({ tts: "gemini", voice: "Achird", scenes: [{ ...page }] }, gemini)).missing.length, 1, "分鏡表寫的聲音不同才算換過");
+});
+
+test("slideCues：每種版型在旁白裡要找的字與存到哪——條列每一項、時間軸冒號前的日期、數字頁的 before 與 value、進度環 value 的第一個數字；其他版型沒有", () => {
+  const items = (texts) => texts.map((text) => ({ key: "itemsAt", text }));
+  assert.deepEqual(slideCues({ shot: "slide-points", items: ["首頁改版", "付款修正"] }), items(["首頁改版", "付款修正"]));
+  assert.deepEqual(slideCues({ shot: "slide-timeline", items: ["週一：串接 Stripe", "週五:交付", "之後再說"] }), [...items(["週一", "週五"]), { key: "itemsAt", text: "之後再說", optional: true }]);
+  assert.deepEqual(slideCues({ shot: "slide-number", before: "4 秒", value: "1.2 秒" }), [{ key: "beforeAt", text: "4 秒" }, { key: "valueAt", text: "1.2 秒" }]);
+  assert.deepEqual(slideCues({ shot: "slide-number", before: "", value: "1,534" }), [{ key: "valueAt", text: "1,534" }], "before 空字串時只找 value，存到 valueAt 不會錯位");
+  assert.deepEqual(slideCues({ shot: "slide-progress", value: "8／10" }), [{ key: "valueAt", text: "8" }], "旁白念「完成 8 項」，不會念「8／10」");
+  assert.deepEqual(slideCues({ shot: "slide-progress", value: "80%" }), [{ key: "valueAt", text: "80" }]);
+  assert.deepEqual(slideCues({ shot: "slide-title" }), []);
+  assert.deepEqual(slideCues({ shot: "slide-quote", by: "小美" }), []);
+  assert.deepEqual(slideCues({ shot: "slide-points" }), [], "少了 items 時由 expandShots 報錯，這裡不丟例外");
+});
+
+test("attachNarration：數字頁念到 before、value 時各自出現（數字有小數點、千分位也找得到）", async () => {
+  const dir = await folder([["載入時間從 4 秒降到 1.2 秒。", 4]]);
+  const board = { scenes: [{ shot: "slide-number", heading: "載入時間", before: "4 秒", value: "1.2 秒", narration: "載入時間從 4 秒降到 1.2 秒。" }] };
+  const { warnings } = await attachNarration(board, dir);
+  const { beforeAt: before, valueAt: value } = board.scenes[0];
+  assert.deepEqual(warnings, []);
+  const units = spoken("載入時間從4秒降到12秒");
+  const at = (offset) => Math.round((PAD.before + (4 * offset) / units - 0.15) * 1000) / 1000;
+  assert.equal(before, at(spoken("載入時間從")));
+  assert.equal(value, at(spoken("載入時間從4秒降到")));
+});
+
+test("attachNarration：數字頁、進度環、時間軸在旁白裡找不到要對的字時提醒（會排在頁面中間）；沒寫日期的節點、條列頁不提醒", async () => {
+  const said = "載入時間從四秒降到一點二秒，本季完成 18 個項目。";
+  const dir = await folder([[said, 4]]);
+  const board = { scenes: [
+    { shot: "slide-number", heading: "a", value: "1.2 秒", narration: said },
+    { shot: "slide-progress", heading: "b", value: "8／10", narration: said },
+    { shot: "slide-timeline", heading: "c", items: ["週一：串接", "收尾", "週五：交付"], narration: said },
+    { shot: "slide-points", heading: "d", items: ["找不到的條列"], narration: said },
+  ] };
+  const { warnings } = await attachNarration(board, dir);
+  const text = warnings.map((w) => `${w.row}:${w.message}`).join("\n");
+  assert.match(text, /^0:.*旁白裡找不到「1\.2 秒」，這個數字會排在這一頁的中間/m, "中文數字對不到阿拉伯數字");
+  assert.match(text, /^1:.*旁白裡找不到「8」/m, "「18」裡的 8 不算");
+  assert.match(text, /^2:.*找不到「週一」，這個日期/m);
+  assert.doesNotMatch(text, /日期.*阿拉伯數字/, "日期的提醒不提阿拉伯數字");
+  assert.match(text, /^2:.*找不到「週五」/m);
+  assert.doesNotMatch(text, /找不到「收尾」/, "沒寫日期的節點不提醒");
+  assert.doesNotMatch(text, /^3:/m);
 });

@@ -302,6 +302,64 @@
         list.append(enter(item, scene.itemsAt?.[i] ?? (0.8 + i * 0.7) * k));
       });
       node.append(list);
+    } else if (kind === "number" || kind === "timeline" || kind === "ring" || kind === "quote") {
+      // 口述簡報照內容挑的版型。itemsAt、beforeAt、valueAt 是旁白念到那幾個字的時間（scripts/narration.mjs 的 slideCues）；
+      // 還沒算（沒有旁白）時照固定時間。
+      node.classList.add("stack", "is-" + kind);
+      if (scene.kicker) node.append(enter(el("div", "kicker", scene.kicker), 0.05));
+      if (kind === "number") {
+        // 前後對比：before 先出現（劃掉、淡色），念到 value 時數字從 before 跳到 value
+        if (scene.heading) node.append(enter(rich(el("h2"), scene.heading), 0.2));
+        const row = el("div", "nums");
+        const at = scene.valueAt ?? (scene.before ? 1.4 : 0.8);
+        if (scene.before) {
+          row.append(enter(el("div", "before", scene.before), scene.beforeAt ?? 0.6));
+          row.append(enter(el("div", "arrow", "→"), at - 0.1));
+        }
+        const num = el("div", "num", scene.value);
+        if (scene.count) anims.push({ kind: "count", n: num, at, dur: 0.9, ...scene.count });
+        row.append(enter(num, at, "snap", 0.22));
+        node.append(row);
+      } else if (kind === "timeline") {
+        // 一條橫線、每個節點一個點；念到那個節點時點亮起來、線長到那裡
+        if (scene.heading) node.append(enter(rich(el("h2"), scene.heading), 0.2));
+        // nodes：scripts/shots.mjs 的 timelineNode 拆好的日期與事項
+        const items = scene.nodes || [];
+        const line = el("div", "tl");
+        const fill = line.appendChild(el("div", "tl-fill"));
+        const times = items.map((_, i) => scene.itemsAt?.[i] ?? 0.8 + i * 0.7);
+        const nodes = items.map(({ date, text }, i) => {
+          const n = el("div", "tl-node");
+          n.style.left = `${items.length > 1 ? (i / (items.length - 1)) * 100 : 0}%`;
+          n.append(el("i"));
+          const label = el("div", "tl-label");
+          if (date) label.append(el("b", "", date));
+          label.append(rich(el("span"), text));
+          n.append(enter(label, times[i]));
+          line.append(n);
+          return n;
+        });
+        anims.push({ kind: "timeline", fill, nodes, times });
+        node.append(line);
+      } else if (kind === "ring") {
+        // 標題在上（跟其他頁一樣），下面是進度環：念到 value 時環從 0 跑到 ratio，中間的字跟著出現；sub 放在環的右邊
+        if (scene.heading) node.append(enter(rich(el("h2"), scene.heading), 0.2));
+        const row = el("div", "ring-row");
+        const ring = el("div", "ring");
+        // 固定的 SVG 外框，不含分鏡表的字
+        ring.innerHTML = '<svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" cx="60" cy="60" r="52" pathLength="100"/></svg>';
+        const at = scene.valueAt ?? 0.8;
+        ring.append(enter(el("div", "ring-text", scene.value), at, "snap", 0.22));
+        anims.push({ kind: "ring", n: ring.querySelector(".ring-fg"), at, dur: 1.2, ratio: scene.ratio });
+        row.append(ring);
+        if (scene.sub) row.append(enter(rich(el("div", "ring-sub"), scene.sub), at + 0.3));
+        node.append(row);
+      } else {
+        // 引言：大引號、引言、說話的人
+        node.append(enter(el("div", "quote-mark", "“"), 0.1));
+        node.append(enter(rich(el("blockquote"), scene.heading), 0.2, "blur", 0.4));
+        if (scene.by) node.append(enter(el("div", "quote-by", "— " + scene.by), 0.7));
+      }
     } else if (kind === "image") {
       // 整頁一張圖（使用者自己的簡報）：等比例縮進畫面，比例不同時空白處是底色，不裁切
       node.classList.add("is-image");
@@ -326,11 +384,11 @@
     };
     const hasWave = scene.wave?.levels?.length > 0;
     // 口述簡報的頁：左下頁尾、右下分頁進度（一頁一段）、右上選填的標章（小聲波＋字）；都寫在分鏡表最上層
-    // slide- 開頭就是旁白頁，跟 narration.mjs 的 isSlide、面板的 isNarrated 同一條規則
-    if (String(scene.shot || "").startsWith("slide-")) {
+    // narrated：scripts/shots.mjs 展開旁白頁時標上的
+    if (scene.narrated) {
       node.classList.add("is-slide");
       if (D.footer) node.append(el("div", "slide-foot", D.footer));
-      const pages = D.scenes.filter((x) => String(x.shot || "").startsWith("slide-"));
+      const pages = D.scenes.filter((x) => x.narrated);
       const segs = el("div", "slide-pages");
       const fills = pages.map(() => segs.appendChild(el("i")).appendChild(el("b")));
       node.append(segs);
@@ -558,6 +616,21 @@
       else if (a.kind === "tag") applyTag(a, lt);
       else if (a.kind === "count") applyCount(a, lt);
       else if (a.kind === "rule") a.n.style.scale = `${ease(clamp((lt - a.at) / a.dur))} 1`;
+      else if (a.kind === "ring") {
+        const k = ease(clamp((lt - a.at) / a.dur));
+        a.n.style.strokeDashoffset = String(100 - a.ratio * 100 * k);
+        a.n.style.opacity = a.ratio * k > 0 ? "1" : "0"; // 圓頭線段長度 0 時還會畫出一個點
+      }
+      else if (a.kind === "timeline") {
+        // 線從上一個亮起的節點長到這一個（0.4 秒）；節點在念到時亮起
+        const n = a.nodes.length;
+        const pos = (i) => (n > 1 ? i / (n - 1) : 0);
+        let k = -1;
+        a.times.forEach((t, i) => { if (lt >= t) k = i; });
+        a.nodes.forEach((node, i) => node.classList.toggle("on", i <= k));
+        const w = k < 0 ? 0 : lerp(k > 0 ? pos(k - 1) : 0, pos(k), ease(clamp((lt - a.times[k]) / 0.4)));
+        a.fill.style.width = `${w * 100}%`;
+      }
       else if (a.kind === "pages") {
         a.fills.forEach((f, k) => (f.style.width = `${k < a.page ? 100 : k === a.page ? clamp(lt / s.dur) * 100 : 0}%`));
       } else if (a.kind === "wave") {

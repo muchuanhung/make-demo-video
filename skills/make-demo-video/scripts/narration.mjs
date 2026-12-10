@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { SHOTS, timelineNode, parseProgress } from "./shots.mjs";
 import { MAX_REQUEST_SECONDS, PROVIDERS, cacheKey, estimate, readWav, resolveVoice } from "./tts.mjs";
 
 /** 旁白前後的留白（秒）：前面讓標題先進場，後面讓最後一句念完停一下再換頁。 */
@@ -45,12 +46,23 @@ export function splitSubs(text) {
 
 const norm = (text) => [...text].filter((c) => !SKIP.test(c)).join("").toLowerCase();
 
-/** 條列這一項在旁白裡的位置（字數）；整句找不到就用前 4 個字找，再找不到回傳 null。 */
+const DIGIT = /\d/;
+/** 在 said 的 after 之後找 n；n 頭尾是數字時，前後不能緊接著數字（找「8」不會對到「18」「2028」）。 */
+function indexOfWord(said, n, after) {
+  for (let i = said.indexOf(n, after); i >= 0; i = said.indexOf(n, i + 1)) {
+    const head = DIGIT.test(n[0]) && DIGIT.test(said[i - 1] ?? "");
+    const tail = DIGIT.test(n.at(-1)) && DIGIT.test(said[i + n.length] ?? "");
+    if (!head && !tail) return i;
+  }
+  return -1;
+}
+
+/** 要找的字在旁白裡的位置（字數）；整句找不到就用前 4 個字找，再找不到回傳 null。 */
 function locate(said, item, after) {
   const needle = norm(item);
   for (const n of [needle, needle.slice(0, 4)]) {
     if (n.length < 1) continue;
-    const i = said.indexOf(n, after);
+    const i = indexOfWord(said, n, after);
     if (i >= 0) return i;
   }
   return null;
@@ -84,11 +96,35 @@ export function planSlide({ narration, items = [], audioSeconds }) {
   const ordered = itemsAt.map((t) => (last = Math.max(last, r3(t))));
 
   const subs = splitSubs(narration).map((s) => ({ at: r3(timeOf(s.from)), end: r3(timeOf(s.to)), text: s.text }));
-  return { seconds: r3(PAD.before + audioSeconds + PAD.after), audioAt: PAD.before, itemsAt: ordered, subs };
+  const missed = found.flatMap((t, i) => (t == null ? [i] : []));
+  return { seconds: r3(PAD.before + audioSeconds + PAD.after), audioAt: PAD.before, itemsAt: ordered, subs, missed };
 }
 
-/** 旁白頁（口述簡報的 slide-* 模板）；面板 hooks/register.tsx 與 player.js 用同一條規則 */
-export const isSlide = (s) => String(s.shot || "").startsWith("slide-");
+/** 旁白頁：SHOTS 裡標了 narrated 的鏡頭（口述簡報）。面板 hooks/register.tsx 另寫一份，panel-lists.test.mjs 對照 */
+export const isSlide = (s) => Boolean(SHOTS[s.shot]?.narrated);
+
+// slideCues 會寫進幕裡的時間欄位
+const CUE_KEYS = ["itemsAt", "beforeAt", "valueAt"];
+
+/**
+ * 這一頁畫面上要等旁白念到才出現的東西：依序在旁白裡找 text，找到的時間存到 key。
+ * key 是 itemsAt 時依序放進陣列（條列每一項、時間軸每個節點冒號前的日期），其他是一個時間（數字頁的 beforeAt、valueAt，進度環的 valueAt）。
+ * 標題頁、引言頁、整頁簡報沒有。
+ */
+export function slideCues(s) {
+  const list = (x) => (Array.isArray(x) ? x.map(String) : []);
+  const one = (key, text) => (text == null || text === "" ? [] : [{ key, text: String(text) }]);
+  if (s.shot === "slide-points") return list(s.items).map((text) => ({ key: "itemsAt", text }));
+  // 沒寫日期的節點拿整項去找，找不到也不提醒（跟條列頁一樣）
+  if (s.shot === "slide-timeline") return list(s.items).map((item) => {
+    const { date } = timelineNode(item);
+    return date ? { key: "itemsAt", text: date } : { key: "itemsAt", text: item, optional: true };
+  });
+  if (s.shot === "slide-number") return [...one("beforeAt", s.before), ...one("valueAt", s.value)];
+  if (s.shot === "slide-progress") return one("valueAt", parseProgress(s.value)?.said);
+  return [];
+}
+
 // 只有空白的旁白當成沒寫：送給 Gemini 會失敗，權重 0 也切不出頁
 const hasNarration = (s) => String(s.narration ?? "").trim() !== "";
 const isDict = (x) => x != null && typeof x === "object" && !Array.isArray(x);
@@ -148,8 +184,22 @@ export async function attachNarration(board, dir) {
     if (!ready) out.missing.push({ row, message: `${where}：旁白還沒合成或改過字，長度先照字數估；算圖前要跑 narrate.mjs（費用照 --dry-run 估的問過使用者再跑）` });
     const audio = ready ? readWav(await readFile(file)) : null;
     const audioSeconds = audio ? audio.seconds : Math.max(1, spoken(s.narration) / CHARS_PER_SECOND);
-    const plan = planSlide({ narration: s.narration, items: s.items, audioSeconds });
-    Object.assign(s, { seconds: plan.seconds, itemsAt: plan.itemsAt, subs: plan.subs });
+    const cues = slideCues(s);
+    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds });
+    Object.assign(s, { seconds: plan.seconds, subs: plan.subs });
+    for (const c of CUE_KEYS) delete s[c]; // 上一次算的時間不留
+    cues.forEach((c, i) => {
+      if (c.key === "itemsAt") (s.itemsAt ??= []).push(plan.itemsAt[i]);
+      else s[c.key] = plan.itemsAt[i];
+    });
+    // 數字頁、進度環、時間軸的字一定要在旁白裡找得到，找不到時畫面會排在頁面中間、跟念的對不上
+    const what = SHOTS[s.shot]?.mustFind;
+    if (what) {
+      for (const i of plan.missed) {
+        if (cues[i].optional) continue;
+        out.warnings.push({ row, message: `${where}：旁白裡找不到「${cues[i].text}」，這個${what}會排在這一頁的中間，跟念的對不上；旁白和畫面要寫一樣的${what}${what === "數字" ? "（寫阿拉伯數字）" : ""}` });
+      }
+    }
     if (audio) s.wave = { at: plan.audioAt, step: WAVE_STEP, levels: waveLevels(audio.samples, audio.rate, WAVE_STEP) };
     if (ready) out.clips.push({ row, at: plan.audioAt, file });
   }

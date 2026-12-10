@@ -113,7 +113,7 @@ flowchart TD
 ```mermaid
 flowchart TD
   deck[import-deck.mjs<br/>PDF 或圖片資料夾 → deck/page-NN.png、pages.json] -.-> sb
-  sb[storyboard.json<br/>slide-title、slide-points、slide-image＋narration] --> narrate
+  sb[storyboard.json<br/>slide-*（標題、條列、數字、時間軸、進度環、引言、整頁簡報）＋narration] --> narrate
   subgraph narrate[narrate.mjs]
     dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{使用者同意<br/>有面板：④ 按「生成配音」<br/>沒有面板：Claude 用 AskUserQuestion 問}
     ask -- 同意 --> tts[tts.mjs synthesize<br/>整份一次合成，splitDeck 切回每一頁<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證]

@@ -37,6 +37,11 @@ export const SHOTS = {
   // 口述簡報：秒數跟著旁白走（loadStoryboard 先讀音檔算好 seconds、itemsAt、subs），beats 用不到
   "slide-title": { label: "標題頁", beats: 8, kind: "title", tone: "accent", fx: "rise", narrated: true },
   "slide-points": { label: "條列頁", beats: 12, kind: "points", tone: "base", fx: "rise", narrated: true, needs: ["items"] },
+  // 數字、時間軸、進度環跟條列一樣，念到那幾個字時才出現（narration.mjs 的 slideCues）
+  "slide-number": { label: "數字頁", beats: 12, kind: "number", tone: "base", fx: "rise", narrated: true, limited: true, mustFind: "數字", needs: ["value"] },
+  "slide-timeline": { label: "時間軸頁", beats: 12, kind: "timeline", tone: "base", fx: "rise", narrated: true, limited: true, mustFind: "日期", needs: ["items"] },
+  "slide-progress": { label: "進度環頁", beats: 12, kind: "ring", tone: "base", fx: "rise", narrated: true, limited: true, mustFind: "數字", needs: ["value"] },
+  "slide-quote": { label: "引言頁", beats: 12, kind: "quote", tone: "base", fx: "rise", narrated: true, limited: true, needs: ["by"] },
   // 使用者自己的簡報：一頁一張圖（import-deck.mjs 從 PDF 轉出來），整頁一起出現
   "slide-image": { label: "整頁簡報", beats: 12, kind: "image", tone: "base", fx: "rise", narrated: true, needs: ["image"] },
   ...WALK_SHOTS,
@@ -54,6 +59,29 @@ export function parseStat(value) {
   if (!m) return null;
   const [, prefix, int, dec = "", suffix] = m;
   return { prefix, to: Number(int.replace(/,/g, "") + (dec ? "." + dec : "")), decimals: dec.length, group: int.includes(","), suffix };
+}
+
+/**
+ * 時間軸的一個節點：「週一：串接 Stripe」拆成日期「週一」與事項「串接 Stripe」；沒有冒號時整項是事項。
+ * 先找全形冒號；只有半形冒號時，數字中間的（「10:30」）不算。
+ */
+export function timelineNode(item) {
+  const text = String(item ?? "");
+  const m = text.match(/^(.+?)：(.+)$/) || text.match(/^(.+?)(?:(?<!\d):|:(?!\d))(.+)$/);
+  return m && m[1].trim() ? { date: m[1].trim(), text: m[2].trim() } : { date: "", text: text.trim() };
+}
+
+/**
+ * 進度環的 value：「8／10」「8/10」（完成幾項／共幾項）或「80%」。回傳 0–1 的比例 ratio，
+ * 和旁白會念到的數字 said（「8／10」念「完成 8 項」，不會念「8／10」）；看不懂回傳 null。
+ * 超過 100% 也照算，由呼叫的人擋下。
+ */
+export function parseProgress(value) {
+  const text = String(value ?? "").trim();
+  const frac = text.match(/^(\d+(?:\.\d+)?)\s*[／/]\s*(\d+(?:\.\d+)?)$/);
+  if (frac) return Number(frac[2]) > 0 ? { ratio: Number(frac[1]) / Number(frac[2]), said: frac[1] } : null;
+  const pct = text.match(/^(\d+(?:\.\d+)?)\s*[%％]$/);
+  return pct ? { ratio: Number(pct[1]) / 100, said: pct[1] } : null;
 }
 
 // 比對用：拿掉空白、標點、**粗體** 記號，英文轉小寫。
@@ -211,8 +239,25 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
 
     let out;
     if (def.narrated) {
-      out = [{ kind: def.kind, seconds, tone, transition: s.transition || (i === 0 ? "cut" : "fade"), ...common, image: s.image, items: s.items, itemsAt: s.itemsAt, subs: s.subs, wave: s.wave }];
-      for (const k of ["image", "items", "itemsAt", "subs", "wave"]) if (out[0][k] === undefined) delete out[0][k];
+      const extra = {};
+      if (s.shot === "slide-number" && s.value != null) {
+        // 數字頁：跟 stat 一樣跳動；有 before（例如「從 4 秒降到 1.2 秒」的 4 秒）時從它的數字開始跳
+        const count = parseStat(s.value);
+        const from = s.before == null ? null : parseStat(s.before);
+        if (!count) problems.push(`${where}：value「${s.value}」看不懂，寫成數字加前後綴，例如 1.2 秒、1,534、96.8%`);
+        if (s.before != null && !from) problems.push(`${where}：before「${s.before}」看不懂，寫成數字加前後綴，例如 4 秒`);
+        Object.assign(extra, { value: String(s.value), before: s.before, count: count && { ...count, from: from?.to ?? 0 }, beforeAt: s.beforeAt, valueAt: s.valueAt });
+      }
+      if (s.shot === "slide-progress" && s.value != null) {
+        const ratio = parseProgress(s.value)?.ratio;
+        if (ratio == null) problems.push(`${where}：value「${s.value}」看不懂，寫成「完成幾項／共幾項」（例如 8／10）或百分比（例如 80%）`);
+        else if (ratio > 1) problems.push(`${where}：value「${s.value}」要在 0% 到 100% 之間`);
+        Object.assign(extra, { value: String(s.value), ratio: round(ratio ?? 0), valueAt: s.valueAt });
+      }
+      if (s.shot === "slide-timeline") extra.nodes = (s.items || []).map(timelineNode);
+      if (s.shot === "slide-quote") extra.by = s.by;
+      out = [{ kind: def.kind, seconds, tone, transition: s.transition || (i === 0 ? "cut" : "fade"), ...common, narrated: true, image: s.image, items: s.items, itemsAt: s.itemsAt, subs: s.subs, wave: s.wave, ...extra }];
+      for (const k of Object.keys(out[0])) if (out[0][k] === undefined) delete out[0][k];
     } else if (s.shot === "stat") {
       const count = parseStat(s.value);
       if (s.value != null && !count) problems.push(`${where}：value「${s.value}」看不懂，寫成數字加前後綴，例如 1,534、6,000+、96.8%`);
@@ -284,12 +329,28 @@ export function lintShots({ rows, beat }) {
   const say = (row, message) => out.push({ row, message });
   const name = (i) => `第 ${i + 1} 幕`;
   let toneRun = 0;
+  // 口述簡報：條列頁、標題頁、整頁簡報以外的版型，同一種最多用兩次、不連續用
+  const LAYOUT_LIMIT = 2;
+  const layoutCount = {};
+  const limited = (r) => Boolean(SHOTS[r.shot]?.limited);
+  for (const r of rows) if (limited(r)) layoutCount[r.shot] = (layoutCount[r.shot] ?? 0) + 1;
+  const seenLayout = {};
   rows.forEach((r, i) => {
     // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒）；它的檢查在 camera.mjs。
     // 只檢查 burst 有沒有落在拍點上：配樂的 drop 落在它的第一拍，不在拍點上就跟大鼓對不齊
     // 口述簡報：一頁的長度跟著旁白走，不套快節奏的規則；只看條列不要太多
     if (r.narrated) {
-      if (r.items > 5) say(i, `${name(i)}：條列有 ${r.items} 項，最多 5 項；拆成兩頁`);
+      const label = SHOTS[r.shot]?.label;
+      // 提醒掛在超過上限的那一頁，照幕號找得到
+      if (limited(r) && (seenLayout[r.shot] = (seenLayout[r.shot] ?? 0) + 1) === LAYOUT_LIMIT + 1) {
+        say(i, `${name(i)}：${label}用了 ${layoutCount[r.shot]} 次，同一種最多 ${LAYOUT_LIMIT} 次；不是數字、日期、比例、引述的頁改用條列頁`);
+      }
+      if (limited(r) && rows[i - 1]?.shot === r.shot) say(i, `${name(i)}：跟前一頁都是${label}，看起來像同一頁；換一種版型或合成一頁`);
+      if (r.shot === "slide-quote" && r.units > 30) say(i, `${name(i)}：引言 ${r.units} 個字，最多 30 字；摘短，或改用條列頁`);
+      if (r.shot === "slide-timeline") {
+        if (r.items > 5) say(i, `${name(i)}：時間軸有 ${r.items} 個節點，最多 5 個；拆成兩頁`);
+        else if (r.items < 2) say(i, `${name(i)}：時間軸只有 ${r.items ?? 0} 個節點，至少要 2 個才看得出先後；改用條列頁或數字頁`);
+      } else if (r.items > 5) say(i, `${name(i)}：條列有 ${r.items} 項，最多 5 項；拆成兩頁`);
       return;
     }
     if (r.walk) {

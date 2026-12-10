@@ -1,10 +1,10 @@
-// 面板（hooks/register.tsx）不 import skill 的腳本，供應商清單、剪法卡順序與預設一拍幾秒另寫一份；這裡讀面板原始碼對照，改一邊另一邊會紅。
+// 面板（hooks/register.tsx）不 import skill 的腳本，供應商清單、剪法卡順序、預設一拍幾秒與鏡頭名稱另寫一份；這裡讀面板原始碼對照，改一邊另一邊會紅。
 // skill 單獨安裝、旁邊沒有 hooks/ 時略過。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { PROVIDERS } from "./tts.mjs";
-import { DEFAULT_BEAT } from "./shots.mjs";
+import { DEFAULT_BEAT, SHOTS } from "./shots.mjs";
 
 const repo = new URL("../../../", import.meta.url);
 const panelFile = new URL("hooks/register.tsx", repo);
@@ -83,4 +83,15 @@ test("README、README.zh-TW 剪法表的「預設」列跟各剪法 meta.json �
       if (d.beat !== undefined) assert.equal(seconds === undefined ? undefined : Number(seconds), d.seconds, `${where}：秒數不一樣`);
     });
   }
+});
+
+test("面板的 SHOTS 跟 shots.mjs 的 SHOTS 一樣：每個鏡頭都有、名字相同；旁白頁（narrated）都是 slide- 開頭，面板的 isNarrated 才認得出來", { skip }, () => {
+  // 面板寫法：hook: { label: '開場標語', … } 或 'slide-title': { label: '標題頁', … }
+  const start = panel.indexOf("const SHOTS");
+  const body = panel.slice(start, panel.indexOf("\n}\n", start));
+  const fromPanel = Object.fromEntries([...body.matchAll(/^\s*'?([a-z-]+)'?: \{ label: '([^']+)'/gm)].map((m) => [m[1], m[2]]));
+  const fromSkill = Object.fromEntries(Object.entries(SHOTS).map(([id, def]) => [id, def.label]));
+  assert.deepEqual(fromPanel, fromSkill);
+  assert.match(panel, /const isNarrated = \(shot: string\) => shot\.startsWith\('slide-'\)/, "面板照 slide- 開頭認旁白頁");
+  for (const [id, def] of Object.entries(SHOTS)) assert.equal(id.startsWith("slide-"), Boolean(def.narrated), `${id}：narrated 跟 slide- 開頭要一致`);
 });
