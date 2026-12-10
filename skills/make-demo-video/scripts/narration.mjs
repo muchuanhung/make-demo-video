@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { SHOTS, timelineNode, parseProgress } from "./shots.mjs";
-import { MAX_REQUEST_SECONDS, PROVIDERS, cacheKey, estimate, readWav, resolveVoice } from "./tts.mjs";
+import { MAX_REQUEST_SECONDS, PROVIDERS, cacheKey, defaultProvider, estimate, readWav, resolveVoice } from "./tts.mjs";
 
 /** 旁白前後的留白（秒）：前面讓標題先進場，後面讓最後一句念完停一下再換頁。 */
 export const PAD = { before: 0.4, after: 0.8 };
@@ -169,12 +169,13 @@ export async function attachNarration(board, dir) {
   const out = { problems: [], warnings: [], missing: [], clips: [] };
   if (!slides.length) return out;
   const dict = pronounceProblems(board);
-  out.problems.push(...dict.problems, ...voiceProblems(board));
-  out.warnings.push(...dict.warnings);
   const index = path.join(dir, "narration", "index.json");
   const last = existsSync(index) ? JSON.parse(await readFile(index, "utf8")).voice : null;
-  // 分鏡表的 tts、voice 跟上次合成的不同才照新的找音檔。不看環境變數：FISH_VOICE 這類變數常只帶在 narrate.mjs 的指令前面，算圖時沒有
-  const changed = last && ((board.tts || "gemini") !== last.provider || (board.voice && board.voice !== last.voice));
+  // 沒寫 tts 時照上次合成的那一家檢查聲音名字，還沒合成過才看金鑰
+  out.problems.push(...dict.problems, ...voiceProblems(board, last?.provider ?? defaultProvider(process.env)));
+  out.warnings.push(...dict.warnings);
+  // 分鏡表寫了 tts、voice 而且跟上次合成的不同才照新的找音檔；沒寫 tts 時照上次那一家（預設看有沒有金鑰，算圖時的環境不一定跟合成時一樣）。不看環境變數：FISH_VOICE 這類變數常只帶在 narrate.mjs 的指令前面，算圖時沒有
+  const changed = last && ((board.tts && board.tts !== last.provider) || (board.voice && board.voice !== last.voice));
   const voice = changed ? resolveVoice(process.env, board) : last;
   for (const { s, row } of slides) {
     const where = `第 ${row + 1} 幕（${s.shot}）`;
@@ -314,6 +315,8 @@ export function deckTodo(jobs, { perPage = false } = {}) {
  * 超過時整份送出去，回來的音檔會被截斷、切不出每一頁，錢卻已經付了。
  */
 export function perPageFor(jobs, voice, perPage = false) {
+  // 本機語音不花錢、每次聲音一樣，直接每頁各自合成，不用整份合成再切
+  if (voice.provider === "local") return true;
   const limit = MAX_REQUEST_SECONDS[voice.provider];
   return perPage || (limit !== undefined && estimate(voice, jobs.map((j) => j.text)).seconds > limit);
 }
@@ -326,13 +329,17 @@ export function dryRunSummary(jobs, voice, opts = {}) {
 
 // 聲音名字的格式：Gemini 是一個英文字（Kore、Puck），Azure 是語系開頭（zh-TW-YunJheNeural）。
 // 寫成別家的聲音時那一家會回 HTTP 400，要在報價前擋下，不要等使用者同意合成才失敗。
-const VOICE_FORMAT = { gemini: /^[A-Z][a-z]+$/, azure: /^[a-z]{2,3}-[A-Za-z]{2,4}-\S+$/ };
+const VOICE_FORMAT = {
+  gemini: /^[A-Z][a-z]+$/,
+  azure: /^[a-z]{2,3}-[A-Za-z]{2,4}-\S+$/,
+  local: new RegExp(`^(?:${PROVIDERS.local.voices.map((v) => v.id).join("|")})$`),
+};
 
-/** 分鏡表最上層的 tts、voice 寫錯時要說的話；沒寫的欄位用預設，不算錯。 */
-export function voiceProblems(board) {
+/** 分鏡表最上層的 tts、voice 寫錯時要說的話；沒寫的欄位用預設，不算錯。fallback 是沒寫 tts 時實際用的那一家。 */
+export function voiceProblems(board, fallback) {
   const out = [];
   if (board.tts !== undefined && !Object.hasOwn(PROVIDERS, board.tts)) {
-    out.push("tts 要寫 gemini、azure 或 fish（旁白用哪一家合成）；不寫就用 gemini");
+    out.push("tts 要寫 gemini、azure、fish 或 local（旁白用哪一家合成，local 是在這台電腦上合成）；不寫時有 GEMINI_API_KEY 用 gemini，沒有就用 local");
     return out;
   }
   if (board.voice === undefined) return out;
@@ -340,7 +347,7 @@ export function voiceProblems(board) {
     out.push('voice 要寫聲音的名字，例如 "Kore"（女聲）或 "Achird"（男聲）；不寫就用 Kore');
     return out;
   }
-  const tts = board.tts ?? "gemini";
+  const tts = board.tts ?? fallback;
   const p = PROVIDERS[tts];
   const others = Object.entries(PROVIDERS).filter(([id]) => id !== tts).flatMap(([, q]) => q.voices.map((v) => v.id));
   const fits = VOICE_FORMAT[tts] ? VOICE_FORMAT[tts].test(board.voice) : !others.includes(board.voice);
@@ -356,12 +363,16 @@ export function dryRunReport(jobs, voice, { perPage: asked = false } = {}) {
   const perPage = perPageFor(jobs, voice, asked);
   const todo = deckTodo(jobs, { perPage });
   const p = PROVIDERS[voice.provider];
-  // Azure 的聲音 id 很長（zh-TW-YunJheNeural）、模型只有一種：改寫面板上的名字
+  // Azure 的聲音 id 很長（zh-TW-YunJheNeural）、本機的 id 是拼音，模型都只有一種：改寫面板上的名字
   const head =
-    voice.provider === "azure"
-      ? `語音：Azure（聲音 ${p.voices.find((v) => v.id === voice.voice)?.label ?? voice.voice}）`
+    voice.provider === "azure" || voice.provider === "local"
+      ? `語音：${p.label}（聲音 ${p.voices.find((v) => v.id === voice.voice)?.label ?? voice.voice}）`
       : `語音：${p.label}（${voice.model}，聲音 ${voice.voice}）`;
   if (!todo.length) return `${head}\n${jobs.length} 段旁白都已經合成過，不用再付費。`;
+  if (voice.provider === "local") {
+    const e = estimate(voice, todo.map((j) => j.text));
+    return `${head}\n要合成 ${todo.length} 段：${e.chars} 個字，約 ${e.seconds} 秒的語音。在這台電腦上合成，不用錢，文字不會送出去。`;
+  }
   const e = estimate(voice, todo.map((j) => j.text));
   const changed = jobs.filter((j) => !j.cached).length;
   const done = jobs.length - todo.length;

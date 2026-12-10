@@ -543,17 +543,31 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
     .catch(() => ({}) as { tts?: unknown; voice?: unknown })
   const provider = typeof chosen.tts === 'string' && PROVIDERS.some(p => p.id === chosen.tts) ? chosen.tts : 'gemini'
   const fallback = typeof chosen.voice === 'string' && chosen.voice ? chosen.voice : (PROVIDERS.find(p => p.id === provider)?.voices[0]?.id ?? null)
-  const fail = (report: string) => ({ pending: null, report, provider, voice: fallback })
+  const fail = (report: string, stdout = '') => {
+    // 挑不到聲音時（沒有金鑰、本機語音還沒裝）narrate.mjs 仍在 stdout 印出用哪一家
+    const said = (() => {
+      try {
+        return JSON.parse(stdout) as { provider?: unknown; voice?: unknown }
+      } catch {
+        return {}
+      }
+    })()
+    const used = typeof said.provider === 'string' && PROVIDERS.some(p => p.id === said.provider) ? said.provider : provider
+    const voice = used === provider ? fallback : typeof said.voice === 'string' && said.voice ? said.voice : null
+    return { pending: null, report, provider: used, voice }
+  }
   try {
     const res = await $.process.run(
       ['node', `${$.plugin.root}/skills/make-demo-video/scripts/narrate.mjs`, '--storyboard', board, '--dry-run', '--json'],
       { timeoutMs: 30_000 },
     )
-    if (res.exitCode !== 0) return fail((errorLine(res.stderr) ?? `結束碼 ${res.exitCode}`).trim())
+    if (res.exitCode !== 0) return fail((errorLine(res.stderr) ?? `結束碼 ${res.exitCode}`).trim(), res.stdout)
     // 讀不懂時不能當成 0（都合成好了）：那樣會在旁白還沒合成時給「合成影片」
-    const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown; voice?: unknown }
+    const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown; voice?: unknown; provider?: unknown }
     if (typeof v.pending !== 'number' || typeof v.report !== 'string') throw new Error('narrate.mjs --dry-run --json 的輸出看不懂')
-    return { pending: v.pending, report: v.report.trim(), provider, voice: typeof v.voice === 'string' && v.voice ? v.voice : fallback }
+    // 分鏡表沒寫 tts 時，實際用哪一家看金鑰（沒有金鑰用本機），以 narrate.mjs 說的為準
+    const used = typeof v.provider === 'string' && PROVIDERS.some(p => p.id === v.provider) ? v.provider : provider
+    return { pending: v.pending, report: v.report.trim(), provider: used, voice: typeof v.voice === 'string' && v.voice ? v.voice : fallback }
   } catch (err) {
     return fail(`估不出旁白費用：${reason(err)}`)
   }
@@ -581,6 +595,7 @@ const PROVIDERS = [
     ],
   },
   { id: 'fish', label: 'Fish Audio', voices: [] as { id: string; label: string }[] },
+  { id: 'local', label: '本機', voices: [{ id: 'xinran', label: '心然 女聲' }] },
 ]
 
 /** 換旁白的供應商：寫進分鏡表的 tts，聲音拿掉（回到那一家的預設）；跟換聲音一樣要重新生成配音。 */
@@ -1783,7 +1798,7 @@ export const register: Register = on => {
                   variant="primary"
                   onPress={() =>
                     ask(
-                      `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')}，不用再問`,
+                      `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')} --provider ${r.narration?.provider ?? 'gemini'}，不用再問`,
                     )
                   }
                 />

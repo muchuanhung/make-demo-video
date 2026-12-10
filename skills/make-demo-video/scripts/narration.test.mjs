@@ -410,7 +410,7 @@ test("attachNarration：分鏡表換了供應商（tts）也當成還沒合成�
   const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
   assert.equal((await attachNarration({ tts: "gemini", scenes: [{ ...page }] }, dir)).missing.length, 0);
   assert.equal((await attachNarration({ tts: "azure", scenes: [{ ...page }] }, dir)).missing.length, 1);
-  assert.match((await attachNarration({ tts: "openai", scenes: [{ ...page }] }, dir)).problems[0], /tts 要寫 gemini、azure 或 fish/);
+  assert.match((await attachNarration({ tts: "openai", scenes: [{ ...page }] }, dir)).problems[0], /tts 要寫 gemini、azure、fish 或 local/);
 });
 
 import { perPageFor } from "./narration.mjs";
@@ -443,7 +443,7 @@ test("voiceProblems：聲音不是那一家的就擋下（Azure 寫 Kore、Gemin
     { tts: "azure" }, { tts: "azure", voice: "zh-TW-YunJheNeural" }, { tts: "azure", voice: "en-US-AvaMultilingualNeural" },
     { tts: "fish" }, { tts: "fish", voice: "7f92f8afb8ec43bf81429cc1c9199cb1" },
   ];
-  for (const board of ok) assert.deepEqual(voiceProblems(board), [], JSON.stringify(board));
+  for (const board of ok) assert.deepEqual(voiceProblems(board, "gemini"), [], JSON.stringify(board));
   const bad = [
     [{ tts: "azure", voice: "Kore" }, /Azure.*zh-TW-HsiaoChenNeural/],
     [{ tts: "gemini", voice: "zh-TW-YunJheNeural" }, /Gemini.*Kore/],
@@ -451,7 +451,7 @@ test("voiceProblems：聲音不是那一家的就擋下（Azure 寫 Kore、Gemin
     [{ tts: "fish", voice: "Achird" }, /Fish Audio.*FISH_VOICE/],
   ];
   for (const [board, msg] of bad) {
-    const problems = voiceProblems(board);
+    const problems = voiceProblems(board, "gemini");
     assert.equal(problems.length, 1, JSON.stringify(board));
     assert.match(problems[0], msg);
   }
@@ -521,4 +521,56 @@ test("attachNarration：數字頁、進度環、時間軸在旁白裡找不到�
   assert.match(text, /^2:.*找不到「週五」/m);
   assert.doesNotMatch(text, /找不到「收尾」/, "沒寫日期的節點不提醒");
   assert.doesNotMatch(text, /^3:/m);
+});
+
+test("attachNarration：分鏡表沒寫 tts 時照上次合成的那一家找音檔，不因為環境裡有 GEMINI_API_KEY 就改找 Gemini 的", async () => {
+  const local = { provider: "local", model: "primetts-v2", voice: "xinran", style: "" };
+  const dir = await folder([["第一頁。", 2]], local);
+  const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
+  const saved = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "g";
+  try {
+    assert.equal((await attachNarration({ scenes: [{ ...page }] }, dir)).missing.length, 0);
+    assert.equal((await attachNarration({ tts: "gemini", scenes: [{ ...page }] }, dir)).missing.length, 1, "分鏡表寫了別家才重新合成");
+  } finally {
+    if (saved === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = saved;
+  }
+});
+
+test("narrate.mjs --dry-run --json：挑不到聲音（本機語音還沒裝）時照樣在 stdout 說用哪一家，面板才標得出來", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-local-"));
+  const board = path.join(dir, "storyboard.json");
+  await writeFile(board, JSON.stringify({ scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
+  const r = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "", MDV_LOCAL_TTS_DIR: path.join(dir, "empty") });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /本機語音還沒裝/);
+  assert.deepEqual(JSON.parse(r.stdout), { provider: "local", voice: "xinran" });
+});
+
+test("voiceProblems：沒寫 tts 時照實際會用的那一家檢查（沒有金鑰時是本機）", () => {
+  assert.deepEqual(voiceProblems({ voice: "xinran" }, "local"), []);
+  assert.match(voiceProblems({ voice: "Kore" }, "local")[0], /不是 本機 的聲音.*xinran/);
+  assert.match(voiceProblems({ voice: "xinran" }, "gemini")[0], /不是 Gemini 的聲音/);
+});
+
+test("narrate.mjs --provider：面板估價時的那一家跟這次挑到的不同就停下來，不合成", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-provider-"));
+  const board = path.join(dir, "storyboard.json");
+  await writeFile(board, JSON.stringify({ scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
+  // 面板估的是本機（沒有金鑰），合成時的 shell 卻有金鑰：不能直接用 Gemini 付費
+  const r = await runNarrate(["--storyboard", board, "--provider", "local"], { GEMINI_API_KEY: "fake" });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /估價時用的是本機.*這次會用 Gemini/);
+  const ok = await runNarrate(["--storyboard", board, "--dry-run", "--provider", "gemini"], { GEMINI_API_KEY: "fake" });
+  assert.equal(ok.code, 0, ok.stderr);
+});
+
+test("narrate.mjs --dry-run --json：分鏡表寫錯而停下來時也在 stdout 說用哪一家", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "narr-badvoice-"));
+  const board = path.join(dir, "storyboard.json");
+  await writeFile(board, JSON.stringify({ voice: "", scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
+  const r = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "", MDV_LOCAL_TTS_DIR: path.join(dir, "empty") });
+  assert.equal(r.code, 1);
+  assert.equal(JSON.parse(r.stdout).provider, "local");
 });
