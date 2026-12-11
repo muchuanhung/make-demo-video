@@ -8,6 +8,7 @@ const GEMINI_STYLE = "natural and conversational, like giving a weekly progress 
 /**
  * 旁白的供應商與面板上給使用者選的聲音（分鏡表最上層的 tts 與 voice）；第一個是預設。
  * Fish Audio 沒有內建聲音：用環境變數 FISH_VOICE 指定聲音模型 id（例如自己複製的聲音）。
+ * bySentence：一句一句合成（每句一個音檔），聲音每次都一樣的才這樣做；其他整份一次合成再切頁（narration.mjs 的 deckTodo）。
  * 面板（hooks/register.tsx）有一份一樣的清單，改這裡要一起改；panel-lists.test.mjs 會對照兩份。
  */
 export const PROVIDERS = {
@@ -22,6 +23,7 @@ export const PROVIDERS = {
   azure: {
     label: "Azure",
     sendTo: "Microsoft 的 Azure 語音服務",
+    bySentence: true,
     voices: [
       { id: "zh-TW-HsiaoChenNeural", label: "HsiaoChen 女聲" },
       { id: "zh-TW-YunJheNeural", label: "YunJhe 男聲" },
@@ -29,7 +31,7 @@ export const PROVIDERS = {
   },
   fish: { label: "Fish Audio", sendTo: "Fish Audio", voices: [] },
   // 在這台電腦上合成（PrimeTTS），文字不送出去；第一次用要下載模型（local-tts.mjs）
-  local: { label: "本機", sendTo: null, voices: [{ id: "xinran", label: "心然 女聲" }] },
+  local: { label: "本機", sendTo: null, bySentence: true, voices: [{ id: "xinran", label: "心然 女聲" }] },
 };
 export const VOICES = PROVIDERS.gemini.voices;
 
@@ -264,9 +266,6 @@ const CHARS_PER_SECOND = 6;
 const USD_PER_SECOND = (25 * 9) / 1e6;
 // Azure 神經語音照送出的字數計費，每百萬字 15 美元；Fish Audio 照 UTF-8 bytes，每百萬 bytes 15 美元（中文一字 3 bytes）。費率會變，只當參考。
 const USD_PER_MILLION = { azure: 15, fish: 15 };
-
-// 單次請求最長能合成幾秒：Azure 即時合成（REST）一次最多約 10 分鐘的音訊，超過會被截斷；秒數是估的，留 1 分鐘餘裕。
-export const MAX_REQUEST_SECONDS = { azure: 540 };
 
 /** 合成這些字大約要多少錢（美元，只當參考）。 */
 export function estimate(v, texts) {

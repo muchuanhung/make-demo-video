@@ -1,10 +1,10 @@
-// 口述簡報的時間：一頁的長度跟著旁白走；條列與字幕什麼時候出現，先照字數比例估。
-// 整段合成的音檔沒有句界，精確的時間要等語音轉文字（之後的 PR）。
+// 口述簡報的時間：一頁的長度跟著旁白走；條列與字幕什麼時候出現，照字數比例估。
+// 逐句合成的供應商（本機、Azure）有每句的起訖，字幕照句界排；整段合成的（Gemini、Fish Audio）沒有句界，整頁照字數比例。
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { SHOTS, timelineNode, parseProgress } from "./shots.mjs";
-import { MAX_REQUEST_SECONDS, PROVIDERS, cacheKey, defaultProvider, estimate, readWav, resolveVoice } from "./tts.mjs";
+import { PROVIDERS, cacheKey, defaultProvider, estimate, readWav, resolveVoice } from "./tts.mjs";
 
 /** 旁白前後的留白（秒）：前面讓標題先進場，後面讓最後一句念完停一下再換頁。 */
 export const PAD = { before: 0.4, after: 0.8 };
@@ -24,23 +24,37 @@ const r3 = (x) => Math.round(x * 1000) / 1000;
 const MAX_SUB = 22; // 一段字幕最多幾個字，超過就在逗號切開
 const CHARS_PER_SECOND = 6; // 還沒合成時估長度用：試聽時量到每秒約 6 個中文字
 
-/** from、to 是念到這裡的拍數（spoken），跟念的時間成比例。 */
+/**
+ * 一段旁白照句號、問號、驚嘆號、分號切成句子（英文的句點不切，小數點才不會被切開）；接起來就是原文。
+ * 字幕與逐句合成都照這個切，句界才對得上。沒有字的片段（「……」、空白）併進前一句。
+ * 本機語音的引擎（local-tts/engine.mjs）只會在這裡切出的一句之內，再照英文句點切開。
+ */
+export function sentencesOf(text) {
+  const out = [];
+  for (const piece of text.match(/[^。！？；!?;]+[。！？；!?;]*/g) || []) {
+    if (out.length && units(piece) === 0) out[out.length - 1] += piece;
+    else out.push(piece);
+  }
+  return out;
+}
+
+/** from、to 是念到這裡的拍數（spoken），跟念的時間成比例；sentence 是第幾句（sentencesOf）。 */
 export function splitSubs(text) {
   const pieces = [];
-  for (const sentence of text.match(/[^。！？；!?;]+[。！？；!?;]*/g) || []) {
-    if (units(sentence) <= MAX_SUB) { pieces.push(sentence); continue; }
+  sentencesOf(text).forEach((sentence, k) => {
+    if (units(sentence) <= MAX_SUB) { pieces.push([sentence, k]); return; }
     let buf = "";
     for (const part of sentence.match(/[^，、：,:]+[，、：,:]*/g)) {
-      if (buf && units(buf + part) > MAX_SUB) { pieces.push(buf); buf = ""; }
+      if (buf && units(buf + part) > MAX_SUB) { pieces.push([buf, k]); buf = ""; }
       buf += part;
     }
-    if (buf) pieces.push(buf);
-  }
+    if (buf) pieces.push([buf, k]);
+  });
   let at = 0;
-  return pieces.map((p) => p.trim()).filter(Boolean).map((p) => {
+  return pieces.map(([p, k]) => [p.trim(), k]).filter(([p]) => p).map(([p, sentence]) => {
     const from = at;
     at += spoken(p);
-    return { text: p, from, to: at };
+    return { text: p, from, to: at, sentence };
   });
 }
 
@@ -68,11 +82,43 @@ function locate(said, item, after) {
   return null;
 }
 
-/** audioSeconds 是旁白音檔的長度；回傳的時間都是這一頁裡的秒數。 */
-export function planSlide({ narration, items = [], audioSeconds }) {
+/**
+ * 念到旁白第 i 個字（norm 之後）是音檔的第幾秒。sentences 是每句在音檔裡的起訖（逐句合成時才有）：
+ * 有的話先找出在哪一句，再照那一句的字數比例；沒有或句數對不上時，整頁照字數比例。
+ */
+function clockOf(narration, audioSeconds, sentences) {
   const said = norm(narration);
   const total = Math.max(1, spoken(said));
-  const timeOf = (offset) => PAD.before + (audioSeconds * offset) / total;
+  const parts = sentencesOf(narration);
+  if (!Array.isArray(sentences) || sentences.length !== parts.length) {
+    return { char: (i) => (audioSeconds * spoken(said.slice(0, i))) / total, sub: (s) => [(audioSeconds * s.from) / total, (audioSeconds * s.to) / total] };
+  }
+  let start = 0;
+  let beat = 0;
+  const table = parts.map((text, k) => {
+    const row = { said: norm(text), start, beat, beats: Math.max(1, spoken(text)), ...sentences[k] };
+    start += row.said.length;
+    beat += spoken(text);
+    return row;
+  });
+  const within = (row, part) => row.at + (row.end - row.at) * part;
+  return {
+    char: (i) => {
+      const row = table.findLast((r) => r.start <= i) ?? table[0];
+      return within(row, spoken(row.said.slice(0, i - row.start)) / Math.max(1, spoken(row.said)));
+    },
+    sub: (s) => {
+      const row = table[s.sentence];
+      return [within(row, (s.from - row.beat) / row.beats), within(row, (s.to - row.beat) / row.beats)];
+    },
+  };
+}
+
+/** audioSeconds 是旁白音檔的長度；sentences 見 clockOf。回傳的時間都是這一頁裡的秒數。 */
+export function planSlide({ narration, items = [], audioSeconds, sentences }) {
+  const said = norm(narration);
+  const clock = clockOf(narration, audioSeconds, sentences);
+  const timeOf = (offset) => PAD.before + clock.char(offset);
 
   // 找得到的照念到的位置；找不到的先留空，等一下平均插在前後兩項之間
   let after = 0;
@@ -80,7 +126,7 @@ export function planSlide({ narration, items = [], audioSeconds }) {
     const i = locate(said, item, after);
     if (i == null) return null;
     after = i + 1;
-    return timeOf(spoken(said.slice(0, i))) - 0.15;
+    return timeOf(i) - 0.15;
   });
   const end = PAD.before + audioSeconds * 0.9;
   const itemsAt = [];
@@ -95,7 +141,10 @@ export function planSlide({ narration, items = [], audioSeconds }) {
   let last = 0.3;
   const ordered = itemsAt.map((t) => (last = Math.max(last, r3(t))));
 
-  const subs = splitSubs(narration).map((s) => ({ at: r3(timeOf(s.from)), end: r3(timeOf(s.to)), text: s.text }));
+  const subs = splitSubs(narration).map((s) => {
+    const [at, end] = clock.sub(s);
+    return { at: r3(PAD.before + at), end: r3(PAD.before + end), text: s.text };
+  });
   const missed = found.flatMap((t, i) => (t == null ? [i] : []));
   return { seconds: r3(PAD.before + audioSeconds + PAD.after), audioAt: PAD.before, itemsAt: ordered, subs, missed };
 }
@@ -181,12 +230,16 @@ export async function attachNarration(board, dir) {
     const where = `第 ${row + 1} 幕（${s.shot}）`;
     if (!hasNarration(s)) { out.problems.push(`${where}：少了 narration（這一頁要念的話）`); continue; }
     const file = voice && path.join(dir, "narration", cacheKey(voice, toSay(board, s.narration)) + ".wav");
-    const ready = file && existsSync(file);
+    const ready = file && pageReady(voice, file);
     if (!ready) out.missing.push({ row, message: `${where}：旁白還沒合成或改過字，長度先照字數估；算圖前要跑 narrate.mjs（費用照 --dry-run 估的問過使用者再跑）` });
     const audio = ready ? readWav(await readFile(file)) : null;
     const audioSeconds = audio ? audio.seconds : Math.max(1, spoken(s.narration) / CHARS_PER_SECOND);
+    const timing = ready && existsSync(timingFile(file)) ? JSON.parse(await readFile(timingFile(file), "utf8")) : null;
+    if (ready && !timing && PROVIDERS[voice.provider]?.bySentence) {
+      out.warnings.push({ row, message: `${where}：這一頁的旁白是逐句合成之前合成的，沒有句界，字幕照字數估；想照每句的時間排，刪掉 narration/${path.basename(file)} 重新合成（還沒合成過的句子要再付費，narrate.mjs --dry-run 會先估）` });
+    }
     const cues = slideCues(s);
-    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds });
+    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds, sentences: timing?.sentences });
     Object.assign(s, { seconds: plan.seconds, subs: plan.subs });
     for (const c of CUE_KEYS) delete s[c]; // 上一次算的時間不留
     cues.forEach((c, i) => {
@@ -209,6 +262,45 @@ export async function attachNarration(board, dir) {
 
 const WAVE_STEP = 0.05; // 聲波每格幾秒
 
+/** 逐句合成的頁：音檔旁邊同名的 .json 記每句的起訖（{ sentences: [{ at, end }] }，秒）。 */
+export const timingFile = (wavFile) => wavFile.replace(/\.wav$/, ".json");
+
+/**
+ * 這一頁的旁白合成好了沒。本機語音逐句合成之前合成的頁沒有句界：本機不用錢，當成還沒合成，讓 narrate.mjs 逐句重做；
+ * 其他供應商（Azure）的舊頁照舊能用，不讓使用者突然重付（attachNarration 會提醒字幕照字數估）。
+ */
+function pageReady(voice, file) {
+  return existsSync(file) && (voice.provider !== "local" || existsSync(timingFile(file)));
+}
+
+const SENTENCE_PAUSE = 0.25; // 逐句合成時句子之間停幾秒
+
+/**
+ * 逐句合成的各句（readWav 的結果）接成一頁：先修掉每句前後的靜音（Azure 每句後面約帶 0.85 秒），句間停 SENTENCE_PAUSE 秒，
+ * 記下每句從第幾秒到第幾秒。
+ */
+export function joinSentences(clips) {
+  const rate = clips[0].rate;
+  if (clips.some((a) => a.rate !== rate)) throw new Error("各句的取樣率不一樣，接不起來；刪掉 narration/ 重新合成");
+  const audios = clips.map((a) => {
+    const v = voicedFrames(a.samples, rate);
+    if (!v) return a;
+    const pad = Math.round(0.05 * rate);
+    return { samples: a.samples.subarray(Math.max(0, v.first * v.step - pad), Math.min(a.samples.length, (v.last + 1) * v.step + pad)) };
+  });
+  const pause = Math.round(SENTENCE_PAUSE * rate);
+  const samples = new Float32Array(audios.reduce((n, a) => n + a.samples.length, 0) + pause * (audios.length - 1));
+  const sentences = [];
+  let at = 0;
+  audios.forEach((a, i) => {
+    if (i) at += pause;
+    samples.set(a.samples, at);
+    sentences.push({ at: r3(at / rate), end: r3((at + a.samples.length) / rate) });
+    at += a.samples.length;
+  });
+  return { samples, rate, sentences };
+}
+
 /**
  * 聲波：每 step 秒一格的音量（RMS），照這段旁白最大聲的那格正規化成 0–1、存兩位小數。
  * 先在 Node 算好放進分鏡表，播放器照時間取值，不在瀏覽器裡即時分析聲音，每一格畫面才只由時間決定。
@@ -227,11 +319,9 @@ export function waveLevels(samples, rate, step) {
 }
 
 /**
- * 整份旁白一次合成（聲音才一致）後切回每一頁：weights 是每頁念的拍數（spoken）。
- * 照拍數比例估每個換頁點落在第幾秒，在它附近（slack 內）最長、長於 0.35 秒的停頓下刀；頁內的短停頓與離得太遠的停頓不切。
- * 切不出來回傳 null（呼叫的人改回每頁各自合成）。回傳每頁的取樣範圍 [開始, 結束)，前後各留 0.1 秒靜音。
+ * 每 20 毫秒一格，音量（RMS）超過最大聲那格的 8% 算有聲音；first、last 是第一格與最後一格有聲音的格子。整段都沒聲音時回傳 null。
  */
-export function splitDeck(samples, rate, weights) {
+function voicedFrames(samples, rate) {
   const step = Math.max(1, Math.round(rate * 0.02));
   const levels = [];
   for (let i = 0; i < samples.length; i += step) {
@@ -240,11 +330,22 @@ export function splitDeck(samples, rate, weights) {
     for (let j = i; j < end; j++) sum += samples[j] * samples[j];
     levels.push(Math.sqrt(sum / (end - i)));
   }
-  const loud = Math.max(...levels, 0);
+  let loud = 0;
+  for (const v of levels) loud = Math.max(loud, v);
   if (!loud) return null;
   const voiced = levels.map((v) => v > loud * 0.08);
-  const first = voiced.indexOf(true);
-  const last = voiced.lastIndexOf(true);
+  return { step, voiced, first: voiced.indexOf(true), last: voiced.lastIndexOf(true) };
+}
+
+/**
+ * 整份旁白一次合成（聲音才一致）後切回每一頁：weights 是每頁念的拍數（spoken）。
+ * 照拍數比例估每個換頁點落在第幾秒，在它附近（slack 內）最長、長於 0.35 秒的停頓下刀；頁內的短停頓與離得太遠的停頓不切。
+ * 切不出來回傳 null，由呼叫的人停下來交給使用者決定（synthesizePages）。回傳每頁的取樣範圍 [開始, 結束)，前後各留 0.1 秒靜音。
+ */
+export function splitDeck(samples, rate, weights) {
+  const frames = voicedFrames(samples, rate);
+  if (!frames) return null;
+  const { step, voiced, first, last } = frames;
   const pad = Math.round(0.1 * rate);
   const at = (frame) => Math.min(samples.length, frame * step);
   const range = (a, b) => [Math.max(0, a - pad), Math.min(samples.length, b + pad)];
@@ -296,9 +397,29 @@ export function narrationJobs(board, dir, voice) {
     const key = cacheKey(voice, text);
     if (jobs.has(key)) { jobs.get(key).rows.push(row); return; }
     const file = path.join(dir, "narration", key + ".wav");
-    jobs.set(key, { rows: [row], text, key, file, cached: existsSync(file) });
+    jobs.set(key, { rows: [row], text, key, file, cached: pageReady(voice, file), sentences: PROVIDERS[voice.provider]?.bySentence ? sentenceJobs(text, dir, voice) : undefined });
   });
   return [...jobs.values()];
+}
+
+/**
+ * 逐句合成：這一頁的每一句各自一個音檔（同樣的字、同樣的聲音只合成一次），放在 narration/sentences/。
+ * 只有一句的頁，頁和句子的快取鍵一樣；放在不同資料夾，接頁時才不會覆寫句子的音檔。
+ */
+function sentenceJobs(text, dir, voice) {
+  return sentencesOf(text).map((sentence) => {
+    const said = sentence.trim();
+    const key = cacheKey(voice, said);
+    const file = path.join(dir, "narration", "sentences", key + ".wav");
+    return { text: said, key, file, cached: existsSync(file) };
+  });
+}
+
+/** 逐句合成這次要合成的句子：要更新的頁裡還沒有音檔的句子，同一句只算一次。 */
+export function sentenceTodo(pages) {
+  const todo = new Map();
+  for (const page of pages) for (const s of page.sentences) if (!s.cached) todo.set(s.key, s);
+  return [...todo.values()];
 }
 
 /**
@@ -311,20 +432,19 @@ export function deckTodo(jobs, { perPage = false } = {}) {
 }
 
 /**
- * 要不要每頁各自合成：使用者加了 --per-page，或整份超過那一家單次能合成的長度。
- * 超過時整份送出去，回來的音檔會被截斷、切不出每一頁，錢卻已經付了。
+ * 怎麼合成：sentence 一句一句（本機、Azure：聲音每次都一樣）；page 每頁各自（使用者加了 --per-page）；deck 整份一次再切頁。
  */
-export function perPageFor(jobs, voice, perPage = false) {
-  // 本機語音不花錢、每次聲音一樣，直接每頁各自合成，不用整份合成再切
-  if (voice.provider === "local") return true;
-  const limit = MAX_REQUEST_SECONDS[voice.provider];
-  return perPage || (limit !== undefined && estimate(voice, jobs.map((j) => j.text)).seconds > limit);
+export function modeFor(voice, perPage = false) {
+  if (PROVIDERS[voice.provider]?.bySentence) return "sentence";
+  return perPage ? "page" : "deck";
 }
+
+/** 這種合成方式這次要處理哪幾頁：deck 有一頁要合成就整份，其他只處理還沒合成的頁。報價、面板的 pending 與 narrate.mjs 都照這個。 */
+export const todoFor = (jobs, mode) => deckTodo(jobs, { perPage: mode !== "deck" });
 
 /** --dry-run --json（面板讀的）：pending 是要合成幾段，0 就是都合成好了；report 照原樣顯示；voice 是這次用的聲音。 */
 export function dryRunSummary(jobs, voice, opts = {}) {
-  const perPage = perPageFor(jobs, voice, opts.perPage);
-  return { pending: deckTodo(jobs, { perPage }).length, report: dryRunReport(jobs, voice, opts), provider: voice.provider, voice: voice.voice };
+  return { pending: todoFor(jobs, modeFor(voice, opts.perPage)).length, report: dryRunReport(jobs, voice, opts), provider: voice.provider, voice: voice.voice };
 }
 
 // 聲音名字的格式：Gemini 是一個英文字（Kore、Puck），Azure 是語系開頭（zh-TW-YunJheNeural）。
@@ -358,10 +478,20 @@ export function voiceProblems(board, fallback) {
   return out;
 }
 
+/** 報價的字數、秒數與費用（雲端）。 */
+const cost = (e, p) =>
+  `${e.chars} 個字，約 ${e.seconds} 秒的語音，預估${e.usd < 0.01 ? "不到 US$0.01" : ` US$${e.usd.toFixed(2)}`}（照 ${p.label} 的公開價格估，只當參考；費用由金鑰的帳號付）。`;
+
+/** 旁白的文字送到哪一家；Gemini 的免費額度另外提醒。 */
+const sendLine = (voice, p) =>
+  voice.provider === "gemini"
+    ? "旁白的文字會送到 Google 的 Gemini API。用免費額度的金鑰時，送出的內容可能被用來改進 Google 的產品；念公司內部的內容要用有綁帳單的金鑰。"
+    : `旁白的文字會送到 ${p.sendTo}。念公司內部的內容前，先確認那個帳號的資料使用條款。`;
+
 /** --dry-run 的說明：給 Claude 轉述、問使用者要不要合成。 */
 export function dryRunReport(jobs, voice, { perPage: asked = false } = {}) {
-  const perPage = perPageFor(jobs, voice, asked);
-  const todo = deckTodo(jobs, { perPage });
+  const mode = modeFor(voice, asked);
+  const todo = todoFor(jobs, mode);
   const p = PROVIDERS[voice.provider];
   // Azure 的聲音 id 很長（zh-TW-YunJheNeural）、本機的 id 是拼音，模型都只有一種：改寫面板上的名字
   const head =
@@ -369,26 +499,20 @@ export function dryRunReport(jobs, voice, { perPage: asked = false } = {}) {
       ? `語音：${p.label}（聲音 ${p.voices.find((v) => v.id === voice.voice)?.label ?? voice.voice}）`
       : `語音：${p.label}（${voice.model}，聲音 ${voice.voice}）`;
   if (!todo.length) return `${head}\n${jobs.length} 段旁白都已經合成過，不用再付費。`;
-  if (voice.provider === "local") {
-    const e = estimate(voice, todo.map((j) => j.text));
-    return `${head}\n要合成 ${todo.length} 段：${e.chars} 個字，約 ${e.seconds} 秒的語音。在這台電腦上合成，不用錢，文字不會送出去。`;
+  if (mode === "sentence") {
+    const said = sentenceTodo(todo);
+    if (!said.length) return `${head}\n${todo.length} 頁要用已經合成過的句子重新接起來，不用再付費。`;
+    const e = estimate(voice, said.map((s) => s.text));
+    if (voice.provider === "local") return `${head}\n要合成 ${said.length} 句（${todo.length} 頁）：${e.chars} 個字，約 ${e.seconds} 秒的語音。在這台電腦上合成，不用錢，文字不會送出去。`;
+    return [head, `要合成 ${said.length} 句（${todo.length} 頁要更新；一句一句合成，改一句只重新合成那一句）：${cost(e, p)}`, sendLine(voice, p)].join("\n");
   }
   const e = estimate(voice, todo.map((j) => j.text));
   const changed = jobs.filter((j) => !j.cached).length;
   const done = jobs.length - todo.length;
-  const why = asked
-    ? "每頁各自合成，各頁的聲音可能不太一致"
-    : `整份約 ${estimate(voice, jobs.map((j) => j.text)).seconds} 秒，超過 ${p.label} 單次合成的上限（約 10 分鐘），改成每頁各自合成`;
-  const how = perPage
-    ? `（${why}${done ? `；另外 ${done} 段已經合成過` : ""}）`
+  const how = mode === "page"
+    ? `（每頁各自合成，各頁的聲音可能不太一致${done ? `；另外 ${done} 段已經合成過` : ""}）`
     : todo.length > 1
       ? `（整份一次合成，聲音才會一致${changed < todo.length ? `；其中 ${changed} 段改過或還沒合成` : ""}）`
       : "";
-  return [
-    head,
-    `要合成 ${todo.length} 段${how}：${e.chars} 個字，約 ${e.seconds} 秒的語音，預估${e.usd < 0.01 ? "不到 US$0.01" : ` US$${e.usd.toFixed(2)}`}（照 ${p.label} 的公開價格估，只當參考；費用由金鑰的帳號付）。`,
-    voice.provider === "gemini"
-      ? "旁白的文字會送到 Google 的 Gemini API。用免費額度的金鑰時，送出的內容可能被用來改進 Google 的產品；念公司內部的內容要用有綁帳單的金鑰。"
-      : `旁白的文字會送到 ${p.sendTo}。念公司內部的內容前，先確認那個帳號的資料使用條款。`,
-  ].join("\n");
+  return [head, `要合成 ${todo.length} 段${how}：${cost(e, p)}`, sendLine(voice, p)].join("\n");
 }

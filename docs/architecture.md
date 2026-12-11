@@ -116,10 +116,10 @@ flowchart TD
   sb[storyboard.json<br/>slide-*（標題、條列、數字、時間軸、進度環、引言、整頁簡報）＋narration] --> narrate
   subgraph narrate[narrate.mjs]
     dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{使用者同意<br/>有面板：④ 按「生成配音」<br/>沒有面板：Claude 用 AskUserQuestion 問}
-    ask -- 同意 --> tts[tts.mjs synthesize<br/>整份一次合成，splitDeck 切回每一頁<br/>Gemini；429 等一下再試<br/>切掉結尾的 C2PA 內容憑證<br/>本機語音每頁各自合成]
+    ask -- 同意 --> tts[tts.mjs synthesize<br/>Gemini、Fish：整份一次合成，splitDeck 切回每一頁<br/>Azure、本機：一句一句合成，接成每一頁並記下句界<br/>429 等一下再試；切掉 Gemini 結尾的 C2PA 內容憑證]
   end
-  tts --> files[narration/雜湊.wav<br/>narration/index.json 記聲音]
-  files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現、字幕照字數比例切]
+  tts --> files[narration/雜湊.wav（每頁）<br/>narration/雜湊.json（逐句合成的句界）<br/>narration/sentences/雜湊.wav（每句）<br/>narration/index.json 記聲音]
+  files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現<br/>字幕有句界照句界，沒有照字數比例]
   sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points、image 幕]
   load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點<br/>不加程式配樂（--music 會略過）]
 ```
@@ -127,14 +127,15 @@ flowchart TD
 重點：
 
 - **音檔用「供應商、模型、聲音、語氣、文字」的雜湊命名**：改了字的頁就對不到音檔；重新算圖不呼叫 API。
-- **供應商與聲音**：分鏡表最上層的 `tts`（gemini、azure、fish、local；沒寫時有 `GEMINI_API_KEY` 用 gemini，沒有用 local）與 `voice`，面板 ④ 的按鈕寫的就是它們；`voice` 沒寫時看各家的環境變數，再沒有用那一家的預設。`tts.mjs` 的 `resolveVoice` 只決定用哪一家、哪個聲音，`pickVoice` 再檢查金鑰。分鏡表寫了 `tts`、`voice` 而且跟 `narration/index.json` 記的不同時，`attachNarration` 照新的找音檔，找不到就當成還沒合成；沒寫 `tts` 時照上次那一家。這裡不看環境變數，算圖時沒帶 `FISH_VOICE` 這類變數、或多了 `GEMINI_API_KEY`，都找得到合成好的音檔。雲端三家都回成 16-bit PCM 的 WAV（Azure 要 `riff-24khz-16bit-mono-pcm`，Fish Audio 要 24kHz PCM 再包檔頭），整份合成後照停頓切頁的流程不變。
-- **整份一次合成再切頁**：每頁各自呼叫 Gemini 時語速、音高都不一樣（2026-12-01 用 4 頁的範例實測：語速差 59%、音高差 3.6 個半音；整份一次合成後是 28%、2.0 個半音）。所以只要有一頁要合成，`narrate.mjs` 就把所有頁用空行接起來只呼叫一次，再由 `splitDeck` 照每頁的拍數估換頁點、在附近最長的停頓下刀；切不出來就停下、不寫音檔，由使用者決定再跑一次還是加 `--per-page` 改成每頁各自合成（自動改逐頁會付到報價的兩倍）。
+- **供應商與聲音**：分鏡表最上層的 `tts`（gemini、azure、fish、local；沒寫時有 `GEMINI_API_KEY` 用 gemini，沒有用 local）與 `voice`，面板 ④ 的按鈕寫的就是它們；`voice` 沒寫時看各家的環境變數，再沒有用那一家的預設。`tts.mjs` 的 `resolveVoice` 只決定用哪一家、哪個聲音，`pickVoice` 再檢查金鑰。分鏡表寫了 `tts`、`voice` 而且跟 `narration/index.json` 記的不同時，`attachNarration` 照新的找音檔，找不到就當成還沒合成；沒寫 `tts` 時照上次那一家。這裡不看環境變數，算圖時沒帶 `FISH_VOICE` 這類變數、或多了 `GEMINI_API_KEY`，都找得到合成好的音檔。雲端三家都回成 16-bit PCM 的 WAV（Azure 要 `riff-24khz-16bit-mono-pcm`，Fish Audio 要 24kHz PCM 再包檔頭），Gemini、Fish Audio 整份合成後照停頓切頁，Azure 一句一句合成（見下）。
+- **Gemini、Fish Audio 整份一次合成再切頁**：每頁各自呼叫 Gemini 時語速、音高都不一樣（2026-12-01 用 4 頁的範例實測：語速差 59%、音高差 3.6 個半音；整份一次合成後是 28%、2.0 個半音）。所以只要有一頁要合成，`narrate.mjs` 就把所有頁用空行接起來只呼叫一次，再由 `splitDeck` 照每頁的拍數估換頁點、在附近最長的停頓下刀；切不出來就停下、不寫音檔，由使用者決定再跑一次還是加 `--per-page` 改成每頁各自合成（自動改逐頁會付到報價的兩倍）。
+- **Azure、本機一句一句合成**：這兩家的聲音每次都一樣，`PROVIDERS` 標了 `bySentence`。`sentencesOf` 照句號、問號、驚嘆號、分號切（字幕也照它切，句界才對得上），每句一個音檔放在 `narration/sentences/`（同樣的字、同樣的聲音只合成一次，改一句只重新合成那一句）；`joinSentences` 先修掉每句前後的靜音（Azure 每句後面約帶 0.85 秒，不修的話句間會停 1 秒多），再把一頁的各句接起來、句間停 0.25 秒，頁音檔旁邊同名的 `.json` 記每句的起訖。`--per-page` 對這兩家沒有作用。
 - **還沒合成也能看縮圖**：對不到音檔的頁先照字數估長度（每秒 6 字），`check.mjs`、`frames.mjs` 照樣能跑，只給提醒；`render.mjs` 才擋下。
 - **聲波**：`waveLevels` 從旁白音檔算出每 0.05 秒一格的音量（0–1），放進分鏡表；播放器照時間取值畫長條，不在瀏覽器裡分析聲音。
 - **破音字詞典**：分鏡表的 `pronounce` 只改寫送去合成的文字（`applyPronounce`），快取鍵用改寫後的文字算，所以改詞典只會重新合成用到那個詞的頁；畫面與字幕照原文。
-- **整段合成沒有句界**：條列與字幕的時間照字數比例估（`planSlide`）。精確的逐字時間要等語音轉文字（#11 之後的 PR）。
+- **字幕與條列的時間**：有句界時（Azure、本機），`planSlide` 先找出在哪一句、再照那一句的字數比例；沒有句界時（Gemini、Fish Audio 整段合成）整頁照字數比例估。精確的逐字時間要等語音轉文字（#29）。
 - **金鑰**：只從環境變數讀（`GEMINI_API_KEY`、`AZURE_SPEECH_KEY`、`FISH_API_KEY`），只放在請求標頭；費用由金鑰的帳號付。
-- **本機語音**（`scripts/local-tts/`）：PrimeTTS v2（MB-iSTFT-VITS，16 kHz）的前處理與推論改寫成 Node，不需要 Python、PyTorch。`reading.mjs` 先把數字、日期、時間、金額寫成念法；`frontend.mjs` 中文用 `g2pw.mjs`（g2pW 的 BERT 模型挑破音字的讀音）轉注音、英文用 `g2p-en.mjs`（CMU 字典，查不到用 g2p_en 的 GRU 推）轉 ARPAbet，再轉成模型的編號；`primetts.mjs` 插空白後送進 ONNX 模型；`engine.mjs` 逐句合成、句間停 0.25 秒。改寫時拿 Python 原版的輸出逐字對過（一次性的對照，不在測試裡；之後改念法規則不影響這三個模組）。模型、字表與 onnxruntime-node 都不在 repo、也不在外掛的依賴裡：`assets.mjs` 第一次用時問過使用者才下載到 `~/.cache/make-demo-video/local-tts`，每個檔案照 sha256 驗過才改名；onnxruntime-node 用 npm 裝到同一個資料夾（`--ignore-scripts`），`engine.mjs` 用 `createRequire` 從那裡載入。本機合成很快，`perPageFor` 對本機一律每頁各自合成。各元件的授權與訓練資料的風險見 `THIRD_PARTY_NOTICES`。
+- **本機語音**（`scripts/local-tts/`）：PrimeTTS v2（MB-iSTFT-VITS，16 kHz）的前處理與推論改寫成 Node，不需要 Python、PyTorch。`reading.mjs` 先把數字、日期、時間、金額寫成念法；`frontend.mjs` 中文用 `g2pw.mjs`（g2pW 的 BERT 模型挑破音字的讀音）轉注音、英文用 `g2p-en.mjs`（CMU 字典，查不到用 g2p_en 的 GRU 推）轉 ARPAbet，再轉成模型的編號；`primetts.mjs` 插空白後送進 ONNX 模型；`engine.mjs` 收到的是 `sentencesOf` 切好的一句，句子裡還有英文句點時再切開分段念（太長的句子模型容易念糊）。改寫時拿 Python 原版的輸出逐字對過（一次性的對照，不在測試裡；之後改念法規則不影響這三個模組）。模型、字表與 onnxruntime-node 都不在 repo、也不在外掛的依賴裡：`assets.mjs` 第一次用時問過使用者才下載到 `~/.cache/make-demo-video/local-tts`，每個檔案照 sha256 驗過才改名；onnxruntime-node 用 npm 裝到同一個資料夾（`--ignore-scripts`），`engine.mjs` 用 `createRequire` 從那裡載入。本機語音一句一句合成（見上面）。各元件的授權與訓練資料的風險見 `THIRD_PARTY_NOTICES`。
 - **用自己的簡報**：`import-deck.mjs` 把 PDF 每頁畫成 PNG（縮放到放進 1920×1080），並取出每頁的字給 Claude 寫旁白。PDF 用 `pdfjs-dist` 在無頭瀏覽器裡畫，`page.route` 從 `node_modules` 供應 pdf.js 與字型對照表，不連外網、不上傳。每頁是 `slide-image`，展開成低階幕 `image`：圖片等比例放滿畫面，比例不同時補底色；頁尾、分頁進度、右上小聲波會蓋到簡報內容，所以不畫。
 - **面板**：分鏡表有旁白頁時，面板算縮圖後接著跑 `narrate.mjs --dry-run --json`，讀 `pending`（還要合成幾段）決定給不給按鈕，`report` 照原樣顯示在 ④；按「生成配音」送訊息給 Claude 合成，旁白都合成好之前不顯示「合成影片」。沒寫 `tts` 時用哪一家看執行時的金鑰，面板與 Claude 的 shell 環境可能不同，所以訊息帶上估價時的 `--provider`，`narrate.mjs` 挑到別家就停下來，不會換一家付費。
 
