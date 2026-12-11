@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // 口述簡報的旁白：把分鏡表裡每一頁的 narration 合成成音檔，存在分鏡表旁邊的 narration/。
-// 雲端預設整份一次合成：每一頁都合成過（同樣的字、同樣的聲音）就不呼叫 API；有一頁改過就整份重新合成。本機語音每頁各自合成。
+// 同樣的字、同樣的聲音合成過就不再合成。Gemini、Fish Audio 整份一次合成（有一頁改過就整份重新合成）；本機與 Azure 一句一句合成，改一句只重新合成那一句。
 // 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；沒寫 tts 時有 GEMINI_API_KEY 用 Gemini，沒有用本機。各家的金鑰看 cuts/narrated-slides/cut.md。
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
-//   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。Azure 整份超過約 9 分鐘時不用加也會每頁合成。
+//   --per-page 每頁各自合成（整份合成切不出每一頁時才用），只合成還沒合成的頁。本機與 Azure 本來就一句一句合成，加了也一樣。
 //   --json 說明改印成一行 { pending, report, provider, voice }（面板讀的；pending 是要合成幾段）。停下來時也先印 { provider, voice, install }，面板照它標出用哪一家；
 //   install 是 { mb, diskMb }（要下載幾 MB、裝好後佔幾 MB），只在本機語音還沒裝時有。
 //   --provider 面板估價時用的那一家；這次挑到的不同（例如面板沒有金鑰、Claude 的 shell 有）就停下來，不合成。
@@ -13,7 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
 import { localTtsStatus } from "./local-tts/assets.mjs";
-import { deckTodo, dryRunReport, dryRunSummary, narrationJobs, perPageFor, pronounceProblems, splitDeck, spoken, voiceProblems } from "./narration.mjs";
+import { dryRunReport, dryRunSummary, joinSentences, modeFor, narrationJobs, pronounceProblems, splitDeck, spoken, timingFile, todoFor, voiceProblems } from "./narration.mjs";
 import { PROVIDERS, defaultProvider, pickVoice, readWav, resolveVoice, synthesize, toPcm, wav } from "./tts.mjs";
 
 async function main() {
@@ -61,20 +61,30 @@ async function main() {
   if (args["dry-run"]) return;
 
   const started = Date.now();
-  await mkdir(path.join(dir, "narration"), { recursive: true });
+  await mkdir(path.join(dir, "narration", "sentences"), { recursive: true });
   // 先寫聲音設定：loadStoryboard 照它找每一頁的音檔
   await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice }, null, 2) + "\n");
-  const perPage = perPageFor(jobs, voice, asked);
-  const todo = deckTodo(jobs, { perPage });
+  const mode = modeFor(voice, asked);
+  const todo = todoFor(jobs, mode);
+  const synth = (text) => synthesize(voice, text, { log: (m) => console.log(m) });
   let n = 0;
-  await synthesizePages(todo, {
-    perPage,
-    synth: (text) => synthesize(voice, text, { log: (m) => console.log(m) }),
-    save: async (job, audio) => {
-      await writeFile(job.file, audio);
-      console.log(`✔ ${++n}/${todo.length} 第 ${job.rows.map((r) => r + 1).join("、")} 幕 → narration/${path.basename(job.file)}`);
-    },
-  });
+  const saved = async (job, audio) => {
+    await writeFile(job.file, audio);
+    console.log(`✔ ${++n}/${todo.length} 第 ${job.rows.map((r) => r + 1).join("、")} 幕 → narration/${path.basename(job.file)}`);
+  };
+  if (mode === "sentence") {
+    await synthesizeSentences(todo, {
+      synth,
+      load: (f) => readFile(f),
+      saveSentence: (sentence, audio) => writeFile(sentence.file, audio),
+      savePage: async (job, audio, timing) => {
+        await writeFile(timingFile(job.file), JSON.stringify(timing) + "\n");
+        await saved(job, audio);
+      },
+    });
+  } else {
+    await synthesizePages(todo, { perPage: mode === "page", synth, save: saved });
+  }
   // 面板（hooks/register.tsx）認「旁白合成完成」這幾個字判斷合成好了，改措辭要一起改
   console.log(`旁白合成完成：${todo.length} 段，花了 ${Math.round((Date.now() - started) / 1000)} 秒。接著跑 check.mjs 看時間，再 render.mjs 算圖。`);
 }
@@ -98,6 +108,31 @@ export async function synthesizePages(todo, { synth, save, perPage = false }) {
     );
   }
   for (const [n, job] of todo.entries()) await save(job, wav(toPcm(audio.samples.subarray(...pages[n])), audio.rate));
+}
+
+/**
+ * 一句一句合成（本機、Azure）：還沒有音檔的句子才合成，合成一句存一句（中途失敗時已存的句子下次不重付），同一句只合成一次。
+ * 每頁的各句接起來存成頁的音檔，句界另存（timingFile），字幕照它排。
+ */
+export async function synthesizeSentences(todo, { synth, load, saveSentence, savePage }) {
+  const done = new Map();
+  for (const job of todo) {
+    const audios = [];
+    for (const s of job.sentences) {
+      if (!done.has(s.key)) {
+        let audio;
+        if (s.cached) audio = await load(s.file);
+        else {
+          audio = await synth(s.text);
+          await saveSentence(s, audio);
+        }
+        done.set(s.key, readWav(audio));
+      }
+      audios.push(done.get(s.key));
+    }
+    const page = joinSentences(audios);
+    await savePage(job, wav(toPcm(page.samples), page.rate), { sentences: page.sentences });
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

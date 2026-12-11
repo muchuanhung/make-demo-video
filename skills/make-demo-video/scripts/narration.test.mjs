@@ -10,7 +10,8 @@ test("字幕：照句號切；太長的句子再照逗號切；位置用不含�
   assert.equal(subs[0].from, 0);
   assert.equal(subs.at(-1).to, subs.reduce((n, s) => n + (s.to - s.from), 0), "各段首尾相接");
   assert.deepEqual(splitSubs("短句。").map((s) => s.text), ["短句。"]);
-  assert.deepEqual(splitSubs("沒有標點的一句話"), [{ text: "沒有標點的一句話", from: 0, to: 8 }]);
+  assert.deepEqual(splitSubs("沒有標點的一句話"), [{ text: "沒有標點的一句話", from: 0, to: 8, sentence: 0 }]);
+  assert.deepEqual(subs.map((s) => s.sentence), [0, 0, 1], "記得是第幾句（逐句合成時照句界排）");
 });
 
 test("頁長＝前留白＋旁白＋後留白；字幕時間照字數比例落在旁白裡", () => {
@@ -52,10 +53,13 @@ import { cacheKey, wav } from "./tts.mjs";
 const VOICE = { provider: "gemini", model: "m", voice: "Kore", style: "" };
 async function folder(clips, voice = VOICE) {
   const dir = await mkdtemp(path.join(tmpdir(), "narr-"));
-  await mkdir(path.join(dir, "narration"));
+  await mkdir(path.join(dir, "narration", "sentences"), { recursive: true });
   await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice }));
   for (const [text, seconds] of clips) {
-    await writeFile(path.join(dir, "narration", cacheKey(voice, text) + ".wav"), wav(Buffer.alloc(Math.round(seconds * 24000) * 2), 24000));
+    const audio = wav(Buffer.alloc(Math.round(seconds * 24000) * 2), 24000);
+    await writeFile(path.join(dir, "narration", cacheKey(voice, text) + ".wav"), audio);
+    // 逐句合成的供應商把各句放在 sentences/：同一份字也當成合成過的句子
+    await writeFile(path.join(dir, "narration", "sentences", cacheKey(voice, text) + ".wav"), audio);
   }
   return dir;
 }
@@ -395,7 +399,7 @@ test("narrate.mjs：分鏡表的 voice 寫錯格式時不報價、不合成；�
 });
 
 test("dryRunReport：Azure、Fish Audio 寫明送到哪一家、照各家的計費估；聲音有名字時寫名字", () => {
-  const jobs = [{ rows: [0], text: "一二三四五六", cached: false }];
+  const jobs = [{ rows: [0], text: "一二三四五六", cached: false, sentences: [{ text: "一二三四五六", key: "k", cached: false }] }];
   const az = dryRunReport(jobs, { provider: "azure", model: "azure-neural", voice: "zh-TW-YunJheNeural", style: "" });
   assert.match(az, /語音：Azure（聲音 YunJhe 男聲）/);
   assert.match(az, /送到 Microsoft 的 Azure 語音服務/);
@@ -413,26 +417,149 @@ test("attachNarration：分鏡表換了供應商（tts）也當成還沒合成�
   assert.match((await attachNarration({ tts: "openai", scenes: [{ ...page }] }, dir)).problems[0], /tts 要寫 gemini、azure、fish 或 local/);
 });
 
-import { perPageFor } from "./narration.mjs";
+import { joinSentences, sentencesOf } from "./narration.mjs";
+import { synthesizeSentences } from "./narrate.mjs";
+import { readWav } from "./tts.mjs";
 
-test("Azure 整份估出來超過 540 秒（單次合成約 10 分鐘的上限）就改成每頁各自合成；報價寫出原因，只合成還沒合成的頁", () => {
-  const azure = { provider: "azure", model: "azure-neural", voice: "zh-TW-YunJheNeural", style: "" };
-  const gemini = { provider: "gemini", model: "m", voice: "Kore", style: "" };
-  // 每秒約 6 個字：1650 字約 275 秒，兩段 550 秒
-  const long = [{ rows: [0], text: "一".repeat(1650), cached: true }, { rows: [1], text: "二".repeat(1650), cached: false }];
-  const short = [{ rows: [0], text: "一".repeat(1600), cached: true }, { rows: [1], text: "二".repeat(1600), cached: false }];
+const AZURE = { provider: "azure", model: "azure-neural", voice: "zh-TW-YunJheNeural", style: "" };
+const LOCAL = { provider: "local", model: "primetts-v2", voice: "xinran", style: "" };
+const silence = (seconds, rate = 1000) => wav(Buffer.alloc(Math.round(seconds * rate) * 2), rate);
 
-  assert.equal(perPageFor(long, azure), true);
-  assert.equal(perPageFor(short, azure), false, "533 秒在上限內");
-  assert.equal(perPageFor(long, gemini), false, "Gemini 沒有這個上限");
-  assert.equal(perPageFor(short, azure, true), true, "--per-page 照舊");
+test("sentencesOf：照句號、問號、驚嘆號、分號切；小數點不切；只有標點的尾巴併進前一句；接起來就是原文", () => {
+  const text = "營收成長 1.2 倍！下週呢？先串接 Stripe；再上線。……";
+  const out = sentencesOf(text);
+  assert.deepEqual(out.map((x) => x.trim()), ["營收成長 1.2 倍！", "下週呢？", "先串接 Stripe；", "再上線。……"]);
+  assert.equal(out.join(""), text);
+  assert.deepEqual(sentencesOf("沒有標點"), ["沒有標點"]);
+});
 
-  const s = dryRunSummary(long, azure);
-  assert.equal(s.pending, 1, "已經合成過的那頁不重付");
-  assert.match(s.report, /整份約 550 秒，超過 Azure 單次合成的上限（約 10 分鐘），改成每頁各自合成/);
-  assert.match(s.report, /1650 個字/);
-  assert.equal(dryRunSummary(short, azure).pending, 2, "上限內照舊整份合成");
-  assert.equal(dryRunSummary(long, gemini).pending, 2);
+test("joinSentences：各句接起來、句間停 0.25 秒，記下每句從第幾秒到第幾秒；取樣率不同時丟錯", () => {
+  const a = readWav(silence(1));
+  const b = readWav(silence(2));
+  const joined = joinSentences([a, b]);
+  assert.equal(joined.rate, 1000);
+  assert.equal(joined.samples.length, 1000 + 250 + 2000);
+  assert.deepEqual(joined.sentences, [{ at: 0, end: 1 }, { at: 1.25, end: 3.25 }]);
+  assert.throws(() => joinSentences([a, readWav(silence(1, 2000))]), /取樣率/);
+});
+
+test("joinSentences：先修掉每句前後的靜音（只留 0.05 秒），句間才不會停太久（Azure 每句後面約帶 0.85 秒靜音）", () => {
+  const sentence = { rate: 1000, samples: deck(1000, [["gap", 0.2], ["voice", 1], ["gap", 0.9]]) };
+  const joined = joinSentences([sentence, sentence]);
+  // 每句剩 0.05＋1＋0.05＝1.1 秒，句間再停 0.25 秒
+  assert.deepEqual(joined.sentences, [{ at: 0, end: 1.1 }, { at: 1.35, end: 2.45 }]);
+  assert.equal(joined.samples.length, 2450);
+});
+
+test("planSlide 有句界時：字幕照每句實際的時間，不照字數比例；條列在它那一句裡面照字數比例", () => {
+  // 第一句字少但念得慢（3 秒），第二句字多但只有 1 秒
+  const narration = "第一句。第二句比較長一點。";
+  const sentences = [{ at: 0, end: 3 }, { at: 3.25, end: 4.25 }];
+  const plan = planSlide({ narration, items: ["比較長"], audioSeconds: 4.25, sentences });
+  assert.deepEqual(plan.subs, [
+    { at: PAD.before, end: PAD.before + 3, text: "第一句。" },
+    { at: PAD.before + 3.25, end: PAD.before + 4.25, text: "第二句比較長一點。" },
+  ]);
+  // 「比較長」在第二句「第二句比較長一點」8 個字裡的第 3 個之後
+  assert.equal(plan.itemsAt[0], Math.round((PAD.before + 3.25 + (1 * 3) / 8 - 0.15) * 1000) / 1000);
+  // 長句在逗號切開時，同一句裡的各段照字數分那一句的時間
+  const long = planSlide({ narration: "一二三四五六七八九十一二，三四五六七八九十一二三四。", audioSeconds: 2, sentences: [{ at: 0, end: 2 }] });
+  assert.deepEqual(long.subs.map((x) => [x.at, x.end]), [[PAD.before, PAD.before + 1], [PAD.before + 1, PAD.before + 2]]);
+  // 句數對不上（例如詞典改了標點）就照舊依字數比例
+  const off = planSlide({ narration, audioSeconds: 4.25, sentences: [{ at: 0, end: 4.25 }] });
+  assert.deepEqual(off.subs, planSlide({ narration, audioSeconds: 4.25 }).subs);
+});
+
+test("narrationJobs：本機與 Azure 每頁帶上各句（每句一個音檔、已經有的標成 cached）；Gemini 不帶", async () => {
+  const dir = await folder([["第一句。", 1]], AZURE);
+  const board = { scenes: [{ shot: "slide-title", heading: "a", narration: "第一句。第二句。" }] };
+  const [page] = narrationJobs(board, dir, AZURE);
+  assert.deepEqual(page.sentences.map((x) => [x.text, x.cached]), [["第一句。", true], ["第二句。", false]]);
+  assert.ok(page.sentences[1].file.endsWith(path.join("narration", "sentences", cacheKey(AZURE, "第二句。") + ".wav")));
+  // 只有一句的頁，頁和句子的快取鍵一樣：放不同資料夾，接頁時才不會覆寫句子的音檔
+  const [one] = narrationJobs({ scenes: [{ shot: "slide-title", heading: "a", narration: "第一句。" }] }, dir, AZURE);
+  assert.notEqual(one.file, one.sentences[0].file);
+  assert.equal(narrationJobs(board, dir, LOCAL)[0].sentences.length, 2);
+  assert.equal(narrationJobs(board, dir, VOICE)[0].sentences, undefined);
+});
+
+test("Azure 逐句合成：改一句只報那一句的價；同一句出現在兩頁只合成一次；句子都合成過時只要重新接、不用付費", async () => {
+  const dir = await folder([["第一句。", 1], ["共用的句子。", 1]], AZURE);
+  const board = { scenes: [
+    { shot: "slide-title", heading: "a", narration: "第一句。改過的句子。" },
+    { shot: "slide-title", heading: "b", narration: "共用的句子。改過的句子。" },
+  ] };
+  const jobs = narrationJobs(board, dir, AZURE);
+  const s = dryRunSummary(jobs, AZURE);
+  assert.equal(s.pending, 2, "兩頁都要更新");
+  assert.match(s.report, /要合成 1 句（2 頁要更新；一句一句合成，改一句只重新合成那一句）：6 個字/);
+  assert.match(s.report, /送到 Microsoft 的 Azure 語音服務/);
+  assert.equal(dryRunSummary(jobs, AZURE, { perPage: true }).report, s.report, "--per-page 對逐句的供應商沒有作用");
+
+  const again = await folder([["第一句。", 1], ["共用的句子。", 1], ["改過的句子。", 1]], AZURE);
+  const r = dryRunReport(narrationJobs(board, again, AZURE), AZURE);
+  assert.match(r, /2 頁要用已經合成過的句子重新接起來，不用再付費/);
+});
+
+test("本機語音逐句合成：報價說幾句、不用錢", async () => {
+  const dir = await folder([], LOCAL);
+  const board = { scenes: [{ shot: "slide-title", heading: "a", narration: "第一句。第二句。" }] };
+  const r = dryRunReport(narrationJobs(board, dir, LOCAL), LOCAL);
+  assert.match(r, /要合成 2 句（1 頁）：8 個字/);
+  assert.match(r, /不用錢，文字不會送出去/);
+});
+
+test("synthesizeSentences：只合成還沒有的句子、合成一句存一句，同一句只合成一次；每頁接起來存音檔與句界", async () => {
+  const sentence = (text, cached = false) => ({ text, key: text, file: `/s/${text}.wav`, cached });
+  const todo = [
+    { rows: [0], text: "甲。乙。", file: "/p/1.wav", sentences: [sentence("甲。", true), sentence("乙。")] },
+    { rows: [1], text: "乙。丙。", file: "/p/2.wav", sentences: [sentence("乙。"), sentence("丙。")] },
+  ];
+  const calls = [];
+  const saved = [];
+  const pages = [];
+  await synthesizeSentences(todo, {
+    synth: async (text) => { calls.push(text); return silence(text === "丙。" ? 2 : 1); },
+    load: async (file) => { assert.equal(file, "/s/甲。.wav"); return silence(3); },
+    saveSentence: async (x) => saved.push(x.text),
+    savePage: async (job, audio, timing) => pages.push([job.file, readWav(audio).seconds, timing.sentences]),
+  });
+  assert.deepEqual(calls, ["乙。", "丙。"]);
+  assert.deepEqual(saved, ["乙。", "丙。"]);
+  assert.deepEqual(pages, [
+    ["/p/1.wav", 4.25, [{ at: 0, end: 3 }, { at: 3.25, end: 4.25 }]],
+    ["/p/2.wav", 3.25, [{ at: 0, end: 1 }, { at: 1.25, end: 3.25 }]],
+  ]);
+});
+
+test("synthesizeSentences：中途失敗時已存的句子下次不重付", async () => {
+  const todo = [{ rows: [0], text: "甲。乙。", file: "/p/1.wav", sentences: [
+    { text: "甲。", key: "a", file: "/s/a.wav", cached: false },
+    { text: "乙。", key: "b", file: "/s/b.wav", cached: false },
+  ] }];
+  const saved = [];
+  let n = 0;
+  await assert.rejects(synthesizeSentences(todo, {
+    synth: async () => { if (++n === 2) throw new Error("額度用完"); return silence(1); },
+    load: async () => assert.fail("沒有快取"),
+    saveSentence: async (x) => saved.push(x.text),
+    savePage: async () => assert.fail("沒合成完不存頁"),
+  }), /額度用完/);
+  assert.deepEqual(saved, ["甲。"]);
+});
+
+test("attachNarration：頁音檔旁邊有句界（narrate.mjs 逐句合成時寫的）就照它排字幕；沒有就照字數比例", async () => {
+  const narration = "第一句。第二句比較長一點。";
+  const dir = await folder([[narration, 4.25]], AZURE);
+  const scene = () => ({ shot: "slide-title", heading: "a", narration });
+  const board = { tts: "azure", scenes: [scene()] };
+  await attachNarration(board, dir);
+  const proportional = board.scenes[0].subs;
+  await writeFile(path.join(dir, "narration", cacheKey(AZURE, narration) + ".json"), JSON.stringify({ sentences: [{ at: 0, end: 3 }, { at: 3.25, end: 4.25 }] }));
+  const timed = { tts: "azure", scenes: [scene()] };
+  await attachNarration(timed, dir);
+  assert.deepEqual(timed.scenes[0].subs.map((x) => x.at), [PAD.before, PAD.before + 3.25]);
+  assert.notDeepEqual(timed.scenes[0].subs, proportional);
 });
 
 import { voiceProblems } from "./narration.mjs";
@@ -526,6 +653,8 @@ test("attachNarration：數字頁、進度環、時間軸在旁白裡找不到�
 test("attachNarration：分鏡表沒寫 tts 時照上次合成的那一家找音檔，不因為環境裡有 GEMINI_API_KEY 就改找 Gemini 的", async () => {
   const local = { provider: "local", model: "primetts-v2", voice: "xinran", style: "" };
   const dir = await folder([["第一頁。", 2]], local);
+  // 逐句合成寫的句界（沒有的本機舊頁會當成還沒合成）
+  await writeFile(path.join(dir, "narration", cacheKey(local, "第一頁。") + ".json"), JSON.stringify({ sentences: [{ at: 0, end: 2 }] }));
   const page = { shot: "slide-title", heading: "a", narration: "第一頁。" };
   const saved = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = "g";
@@ -586,4 +715,23 @@ test("narrate.mjs --dry-run --json：本機語音還沒裝時 stdout 帶上要�
   await writeFile(board, JSON.stringify({ tts: "gemini", scenes: [{ shot: "slide-title", heading: "a", narration: "第一頁。" }] }));
   const cloud = await runNarrate(["--storyboard", board, "--dry-run", "--json"], { GEMINI_API_KEY: "" });
   assert.equal(JSON.parse(cloud.stdout).install, undefined);
+});
+
+test("逐句合成之前合成的舊頁（有音檔、沒有句界）：本機當成還沒合成（不用錢，自動逐句重做）；Azure 照舊能用，提醒字幕照字數估", async () => {
+  const narration = "第一句。第二句。";
+  const page = () => ({ shot: "slide-title", heading: "a", narration });
+
+  const local = await folder([[narration, 2]], LOCAL);
+  assert.equal(narrationJobs({ scenes: [page()] }, local, LOCAL)[0].cached, false);
+  const localBoard = { tts: "local", scenes: [page()] };
+  assert.equal((await attachNarration(localBoard, local)).missing.length, 1, "算圖前要先重跑 narrate.mjs");
+
+  const azure = await folder([[narration, 2]], AZURE);
+  assert.equal(narrationJobs({ scenes: [page()] }, azure, AZURE)[0].cached, true, "不會突然要重付");
+  const out = await attachNarration({ tts: "azure", scenes: [page()] }, azure);
+  assert.equal(out.missing.length, 0);
+  assert.match(out.warnings.map((w) => w.message).join("\n"), /第 1 幕.*逐句合成之前合成的.*字幕照字數估.*刪掉 narration\/.*重新合成/);
+
+  await writeFile(path.join(azure, "narration", cacheKey(AZURE, narration) + ".json"), JSON.stringify({ sentences: [{ at: 0, end: 1 }, { at: 1.25, end: 2 }] }));
+  assert.equal((await attachNarration({ tts: "azure", scenes: [page()] }, azure)).warnings.length, 0, "有句界就不提醒");
 });

@@ -9,9 +9,9 @@ import { createG2pw } from "./g2pw.mjs";
 import { createPrimeTts, SAMPLE_RATE } from "./primetts.mjs";
 import { toReading } from "./reading.mjs";
 
-const PAUSE_SECONDS = 0.25; // 句子之間的停頓
+const INNER_PAUSE = 0.25; // 一句之內照英文句點切開的段落之間停多久；句與句之間的停頓在 narration.mjs 的 joinSentences
 
-// 一句一句合成：句子太長時模型容易念糊，也方便之後對字幕
+// 照英文句點切開分段念：句子太長時模型容易念糊（narrate.mjs 送來的已經是一句，見 narration.mjs 的 sentencesOf）
 export const sentences = (text) => text.match(/[^.?!]+[.?!]*/g)?.map((s) => s.trim()).filter((s) => /[\p{L}]/u.test(s)) ?? [];
 
 async function load(env) {
@@ -49,7 +49,7 @@ export async function speakLocal(text, { env = process.env } = {}) {
     throw err;
   });
   const speak = await engine;
-  const pause = new Float32Array(Math.round(PAUSE_SECONDS * SAMPLE_RATE));
+  const pause = new Float32Array(Math.round(INNER_PAUSE * SAMPLE_RATE));
   const parts = [];
   for (const s of sentences(toReading(text))) parts.push(await speak(s), pause);
   const samples = new Float32Array(parts.slice(0, -1).reduce((n, p) => n + p.length, 0));
