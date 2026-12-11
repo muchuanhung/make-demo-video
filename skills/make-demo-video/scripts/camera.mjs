@@ -81,8 +81,8 @@ export function targetOf(move, page, findAnchor) {
   if (move.to == null) return { x: move.x, y: move.y };
   // 寫成陣列：幾段字一起入鏡，對準它們合起來的範圍中心（planCamera 會把縮放限制在放得下的大小）
   if (Array.isArray(move.to)) {
-    if (!move.to.length || move.to.some((to) => typeof to !== "string" || !to.trim())) {
-      return { error: "to 的陣列要有至少一段錨點文字，且每項都不能留空" };
+    if (!move.to.length || move.to.some((to) => to == null)) {
+      return { error: "to 的陣列要有至少一段錨點文字，且不能含有 null" };
     }
     const parts = move.to.map((to) => targetOf({ to }, page, findAnchor));
     const bad = parts.find((p) => p.error);
