@@ -1,15 +1,18 @@
-// 口述簡報的時間：一頁的長度跟著旁白走；條列與字幕什麼時候出現，照字數比例估。
-// 逐句合成的供應商（本機、Azure）有每句的起訖，字幕照句界排；整段合成的（Gemini、Fish Audio）沒有句界，整頁照字數比例。
+// 口述簡報的時間：一頁的長度跟著旁白走；條列與字幕什麼時候出現，照念到那個字的時間。
+// 裝了逐字時間（word-timing/）時每個字照語音轉文字認出來的時間；沒裝或對不上時照字數比例估：
+// 逐句合成的供應商（本機、Azure）有每句的起訖，先照句界；整段合成的（Gemini、Fish Audio）沒有句界，整頁照字數比例。
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { SHOTS, timelineNode, parseProgress } from "./shots.mjs";
 import { PROVIDERS, cacheKey, defaultProvider, estimate, readWav, resolveVoice } from "./tts.mjs";
+import { CHARS_PER_SECOND, SKIP, norm } from "./said.mjs";
+import { charTimes } from "./word-timing/align.mjs";
 
 /** 旁白前後的留白（秒）：前面讓標題先進場，後面讓最後一句念完停一下再換頁。 */
 export const PAD = { before: 0.4, after: 0.8 };
 
-const SKIP = /[\s\p{P}\p{S}]/u;
 const units = (text) => [...text].filter((c) => !SKIP.test(c)).length;
 /**
  * 念這段字大約花多少「拍」：中文一字一拍，英文一個詞照母音組數算（Dashboard 2、Stripe 2），不照字母算。
@@ -22,7 +25,6 @@ export const spoken = (text) => {
 };
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const MAX_SUB = 22; // 一段字幕最多幾個字，超過就在逗號切開
-const CHARS_PER_SECOND = 6; // 還沒合成時估長度用：試聽時量到每秒約 6 個中文字
 
 /**
  * 一段旁白照句號、問號、驚嘆號、分號切成句子（英文的句點不切，小數點才不會被切開）；接起來就是原文。
@@ -38,7 +40,7 @@ export function sentencesOf(text) {
   return out;
 }
 
-/** from、to 是念到這裡的拍數（spoken），跟念的時間成比例；sentence 是第幾句（sentencesOf）。 */
+/** from、to 是念到這裡的拍數（spoken），跟念的時間成比例；start、end 是第幾個字（norm 之後）；sentence 是第幾句（sentencesOf）。 */
 export function splitSubs(text) {
   const pieces = [];
   sentencesOf(text).forEach((sentence, k) => {
@@ -51,14 +53,15 @@ export function splitSubs(text) {
     if (buf) pieces.push([buf, k]);
   });
   let at = 0;
+  let chars = 0;
   return pieces.map(([p, k]) => [p.trim(), k]).filter(([p]) => p).map(([p, sentence]) => {
     const from = at;
+    const start = chars;
     at += spoken(p);
-    return { text: p, from, to: at, sentence };
+    chars += norm(p).length; // 跟 clockOf 的 said（norm）同一種算法，位置才對得上
+    return { text: p, from, to: at, start, end: chars, sentence };
   });
 }
-
-const norm = (text) => [...text].filter((c) => !SKIP.test(c)).join("").toLowerCase();
 
 const DIGIT = /\d/;
 /** 在 said 的 after 之後找 n；n 頭尾是數字時，前後不能緊接著數字（找「8」不會對到「18」「2028」）。 */
@@ -83,11 +86,29 @@ function locate(said, item, after) {
 }
 
 /**
- * 念到旁白第 i 個字（norm 之後）是音檔的第幾秒。sentences 是每句在音檔裡的起訖（逐句合成時才有）：
+ * 念到旁白第 i 個字（norm 之後）是音檔的第幾秒。words 是語音轉文字認出來的字與時間（word-timing/，裝了才有）：
+ * 對得上旁白時每個字照它。沒有時看 sentences（每句在音檔裡的起訖，逐句合成時才有）：
  * 有的話先找出在哪一句，再照那一句的字數比例；沒有或句數對不上時，整頁照字數比例。
  */
-function clockOf(narration, audioSeconds, sentences) {
+function clockOf(narration, audioSeconds, sentences, words) {
   const said = norm(narration);
+  const times = words && charTimes(narration, words);
+  if (times && times.length === said.length) {
+    // 逐字時間：每個字照認出來的時間；一段字幕念到下一段開頭為止，最後一段到最後一句念完（沒有句界時到音檔結尾）
+    const last = Array.isArray(sentences) && sentences.length ? sentences.at(-1).end : audioSeconds;
+    const ends = sentences?.map((s) => s.end);
+    return {
+      char: (i) => times[Math.min(i, times.length - 1)],
+      sub: (s) => {
+        const at = times[s.start] ?? 0;
+        let end = s.end < times.length ? times[s.end] : last;
+        // 句子之間有停頓：字幕在那一句念完就收，不等到下一句開口
+        const done = ends?.[s.sentence];
+        if (done != null && done > at && done < end) end = done;
+        return [at, end];
+      },
+    };
+  }
   const total = Math.max(1, spoken(said));
   const parts = sentencesOf(narration);
   if (!Array.isArray(sentences) || sentences.length !== parts.length) {
@@ -114,10 +135,10 @@ function clockOf(narration, audioSeconds, sentences) {
   };
 }
 
-/** audioSeconds 是旁白音檔的長度；sentences 見 clockOf。回傳的時間都是這一頁裡的秒數。 */
-export function planSlide({ narration, items = [], audioSeconds, sentences }) {
+/** audioSeconds 是旁白音檔的長度；sentences、words 見 clockOf。回傳的時間都是這一頁裡的秒數。 */
+export function planSlide({ narration, items = [], audioSeconds, sentences, words }) {
   const said = norm(narration);
-  const clock = clockOf(narration, audioSeconds, sentences);
+  const clock = clockOf(narration, audioSeconds, sentences, words);
   const timeOf = (offset) => PAD.before + clock.char(offset);
 
   // 找得到的照念到的位置；找不到的先留空，等一下平均插在前後兩項之間
@@ -232,14 +253,15 @@ export async function attachNarration(board, dir) {
     const file = voice && path.join(dir, "narration", cacheKey(voice, toSay(board, s.narration)) + ".wav");
     const ready = file && pageReady(voice, file);
     if (!ready) out.missing.push({ row, message: `${where}：旁白還沒合成或改過字，長度先照字數估；算圖前要跑 narrate.mjs（費用照 --dry-run 估的問過使用者再跑）` });
-    const audio = ready ? readWav(await readFile(file)) : null;
+    const wavBuffer = ready ? await readFile(file) : null;
+    const audio = wavBuffer ? readWav(wavBuffer) : null;
     const audioSeconds = audio ? audio.seconds : Math.max(1, spoken(s.narration) / CHARS_PER_SECOND);
     const timing = ready && existsSync(timingFile(file)) ? JSON.parse(await readFile(timingFile(file), "utf8")) : null;
-    if (ready && !timing && PROVIDERS[voice.provider]?.bySentence) {
+    if (ready && !timing?.sentences && !timing?.words && PROVIDERS[voice.provider]?.bySentence) {
       out.warnings.push({ row, message: `${where}：這一頁的旁白是逐句合成之前合成的，沒有句界，字幕照字數估；想照每句的時間排，刪掉 narration/${path.basename(file)} 重新合成（還沒合成過的句子要再付費，narrate.mjs --dry-run 會先估）` });
     }
     const cues = slideCues(s);
-    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds, sentences: timing?.sentences });
+    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds, sentences: timing?.sentences, words: wordsFor(timing, wavBuffer) });
     Object.assign(s, { seconds: plan.seconds, subs: plan.subs });
     for (const c of CUE_KEYS) delete s[c]; // 上一次算的時間不留
     cues.forEach((c, i) => {
@@ -262,7 +284,18 @@ export async function attachNarration(board, dir) {
 
 const WAVE_STEP = 0.05; // 聲波每格幾秒
 
-/** 逐句合成的頁：音檔旁邊同名的 .json 記每句的起訖（{ sentences: [{ at, end }] }，秒）。 */
+/**
+ * 音檔的指紋：逐字時間記下它是哪一個音檔做的（words.audio）。Gemini、Fish 重新合成時同一頁的檔名不變、.json 也不會重寫，
+ * 照指紋才知道逐字時間是舊音檔的。
+ */
+export const audioId = (wavBuffer) => createHash("sha256").update(wavBuffer).digest("hex").slice(0, 16);
+/** 逐字時間是這個音檔做的才用；音檔換過（指紋不同）就當成沒有，照句界、字數估，等 narrate.mjs 重做。 */
+const wordsFor = (timing, wavBuffer) => (timing?.words && wavBuffer && timing.words.audio === audioId(wavBuffer) ? timing.words : undefined);
+
+/**
+ * 音檔旁邊同名的 .json：sentences 是逐句合成時每句的起訖（[{ at, end }]，秒）；
+ * words 是逐字時間（{ model, audio, tokens, timestamps, variants }：哪個模型、哪個音檔（audioId）做的，認出來的字與開頭的秒數，簡繁對照；narrate.mjs 寫的）。
+ */
 export const timingFile = (wavFile) => wavFile.replace(/\.wav$/, ".json");
 
 /**

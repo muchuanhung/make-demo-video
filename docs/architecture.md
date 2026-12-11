@@ -117,9 +117,10 @@ flowchart TD
   subgraph narrate[narrate.mjs]
     dry[--dry-run：要合成幾段、多少字、大約多少錢] --> ask{使用者同意<br/>有面板：④ 按「生成配音」<br/>沒有面板：Claude 用 AskUserQuestion 問}
     ask -- 同意 --> tts[tts.mjs synthesize<br/>Gemini、Fish：整份一次合成，splitDeck 切回每一頁<br/>Azure、本機：一句一句合成，接成每一頁並記下句界<br/>429 等一下再試；切掉 Gemini 結尾的 C2PA 內容憑證]
+    tts --> words[word-timing/recognize.mjs<br/>每一頁的音檔做語音轉文字（本機，裝了才做）<br/>同一個模型、同一個音檔做過的就跳過]
   end
-  tts --> files[narration/雜湊.wav（每頁）<br/>narration/雜湊.json（逐句合成的句界）<br/>narration/sentences/雜湊.wav（每句）<br/>narration/index.json 記聲音]
-  files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現<br/>字幕有句界照句界，沒有照字數比例]
+  words --> files[narration/雜湊.wav（每頁）<br/>narration/雜湊.json（逐句合成的句界、逐字時間）<br/>narration/sentences/雜湊.wav（每句）<br/>narration/index.json 記聲音]
+  files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現<br/>字幕與條列：有逐字時間照它（align.mjs 對回原文），沒有時有句界照句界、再沒有照字數比例]
   sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points、image 幕]
   load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點<br/>不加程式配樂（--music 會略過）]
 ```
@@ -133,7 +134,8 @@ flowchart TD
 - **還沒合成也能看縮圖**：對不到音檔的頁先照字數估長度（每秒 6 字），`check.mjs`、`frames.mjs` 照樣能跑，只給提醒；`render.mjs` 才擋下。
 - **聲波**：`waveLevels` 從旁白音檔算出每 0.05 秒一格的音量（0–1），放進分鏡表；播放器照時間取值畫長條，不在瀏覽器裡分析聲音。
 - **破音字詞典**：分鏡表的 `pronounce` 只改寫送去合成的文字（`applyPronounce`），快取鍵用改寫後的文字算，所以改詞典只會重新合成用到那個詞的頁；畫面與字幕照原文。
-- **字幕與條列的時間**：有句界時（Azure、本機），`planSlide` 先找出在哪一句、再照那一句的字數比例；沒有句界時（Gemini、Fish Audio 整段合成）整頁照字數比例估。精確的逐字時間要等語音轉文字（#29）。
+- **字幕與條列的時間**：有句界時（Azure、本機），`planSlide` 先找出在哪一句、再照那一句的字數比例；沒有句界時（Gemini、Fish Audio 整段合成）整頁照字數比例估。裝了逐字時間時，每個字照語音轉文字認出來的時間（`clockOf`），見下一條。
+- **逐字時間**（`scripts/word-timing/`）：`narrate.mjs` 合成完，對每一頁的音檔跑一次 SenseVoice（`recognize.mjs`，透過 sherpa-onnx-node；先轉成 16 kHz），認出來的字、每個字開頭的秒數與音檔的指紋（`audio`，內容的 sha256 前 16 碼）存在頁音檔旁的 `.json`（`words`），不管是哪一家合成的，換供應商也不用改。同一個模型、同一個音檔做過的就跳過；音檔換過（重新合成、只重做一頁）指紋就對不上，重做逐字時間，排時間時也不會拿舊的字幕時間套在新音檔上。`align.mjs` 在排時間時把認出來的字對回旁白原文：照編輯距離對齊，簡體字照 OpenCC 的簡繁字表（存在 `words.variants`）算跟繁體一樣，數字對國字算半個錯，縮寫被拆成字母念時整串對回那個詞；對不到的字照前後內插，SenseVoice 的時間比開口早約 0.07 秒（`LEAD`）。原文的字一模一樣的不到三成就當成對不上，退回字數估。模型、字表、執行環境裝在 `~/.cache/make-demo-video/word-timing`（`assets.mjs`，照 sha256 驗證，換模型或升版會重裝）；還沒裝時 `narrate.mjs` 照樣合成，只印出怎麼裝。
 - **金鑰**：只從環境變數讀（`GEMINI_API_KEY`、`AZURE_SPEECH_KEY`、`FISH_API_KEY`），只放在請求標頭；費用由金鑰的帳號付。
 - **本機語音**（`scripts/local-tts/`）：PrimeTTS v2（MB-iSTFT-VITS，16 kHz）的前處理與推論改寫成 Node，不需要 Python、PyTorch。`reading.mjs` 先把數字、日期、時間、金額寫成念法；`frontend.mjs` 中文用 `g2pw.mjs`（g2pW 的 BERT 模型挑破音字的讀音）轉注音、英文用 `g2p-en.mjs`（CMU 字典，查不到用 g2p_en 的 GRU 推）轉 ARPAbet，再轉成模型的編號；`primetts.mjs` 插空白後送進 ONNX 模型；`engine.mjs` 收到的是 `sentencesOf` 切好的一句，句子裡還有英文句點時再切開分段念（太長的句子模型容易念糊）。改寫時拿 Python 原版的輸出逐字對過（一次性的對照，不在測試裡；之後改念法規則不影響這三個模組）。模型、字表與 onnxruntime-node 都不在 repo、也不在外掛的依賴裡：`assets.mjs` 第一次用時問過使用者才下載到 `~/.cache/make-demo-video/local-tts`，每個檔案照 sha256 驗過才改名；onnxruntime-node 用 npm 裝到同一個資料夾（`--ignore-scripts`），`engine.mjs` 用 `createRequire` 從那裡載入。本機語音一句一句合成（見上面）。各元件的授權與訓練資料的風險見 `THIRD_PARTY_NOTICES`。
 - **用自己的簡報**：`import-deck.mjs` 把 PDF 每頁畫成 PNG（縮放到放進 1920×1080），並取出每頁的字給 Claude 寫旁白。PDF 用 `pdfjs-dist` 在無頭瀏覽器裡畫，`page.route` 從 `node_modules` 供應 pdf.js 與字型對照表，不連外網、不上傳。每頁是 `slide-image`，展開成低階幕 `image`：圖片等比例放滿畫面，比例不同時補底色；頁尾、分頁進度、右上小聲波會蓋到簡報內容，所以不畫。
@@ -242,7 +244,7 @@ sequenceDiagram
 | `frames/scene-N.jpg`、`frames/lint.json` | `frames.mjs` | 面板 |
 | `reel.html`、`beats.md` | Claude（招牌片） | `signature.mjs` |
 | `beats/beats.json`、`beats-sheet.png` | `signature.mjs beats` | 面板、Claude |
-| `narration/<雜湊>.wav`、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
+| `narration/<雜湊>.wav`、`narration/<雜湊>.json`（句界、逐字時間）、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
 | `deck/page-NN.png`、`deck/pages.json` | `import-deck.mjs`（口述簡報用自己的簡報） | 分鏡表的 `image`；Claude 讀 `pages.json` 的字寫旁白 |
 | `demo.player.html` | `render.mjs` | 瀏覽器預覽，會循環播放 |
 | `demo.mp4`、`demo.gif`、`demo.html` | `render.mjs` / `signature.mjs render` | 使用者 |

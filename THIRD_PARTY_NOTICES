@@ -100,7 +100,40 @@ was rewritten.
    file is installed with it.
 
 -------------------------------------------------------------------------------
-Apache License 2.0 (applies to items 1-4)
+Word-level timing
+
+The optional word-level timing for narrated slides (speech-to-text on the
+synthesized narration, run on the user's machine) relies on the works below.
+They are NOT stored in this repository: they are downloaded to
+~/.cache/make-demo-video/word-timing only after the user agrees.
+
+7. SenseVoice (SenseVoiceSmall), converted to ONNX by sherpa-onnx
+   https://github.com/FunAudioLLM/SenseVoice
+   ONNX: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+   (sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17)
+   Copyright (C) 2023-2028 Alibaba Group.
+   License: FunASR Model Open Source License Agreement, version 1.1
+   https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
+   Used: model.int8.onnx, tokens.txt (downloaded).
+   The license allows use, copying, modification and sharing, and requires
+   attributing the source and author information and keeping the model name;
+   it may be revised by its authors. Read the full text at the link above.
+
+8. OpenCC
+   https://github.com/BYVoid/OpenCC (revision e527f74fb3074be6e3ef7b3ccf79ce0153ccd00d)
+   License: Apache License 2.0
+   Used: data/dictionary/STCharacters.txt (downloaded; simplified to
+   traditional Chinese character table).
+
+9. sherpa-onnx-node 2.0.4
+   https://github.com/k2-fsa/sherpa-onnx
+   License: Apache License 2.0
+   Installed with npm into the cache folder on first use, together with the
+   prebuilt package for the user's platform, which bundles ONNX Runtime
+   (MIT, Copyright (c) Microsoft Corporation).
+
+-------------------------------------------------------------------------------
+Apache License 2.0 (applies to items 1-4, 8 and 9)
 
 
                                  Apache License

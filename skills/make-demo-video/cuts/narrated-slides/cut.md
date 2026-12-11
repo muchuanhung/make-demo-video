@@ -145,6 +145,19 @@ AI 語音偶爾會念錯多音字、人名或產品名。**使用者聽過、說
 - **數字與英文**：數字、日期、時間、百分比、金額會先轉成念法（例如 `1.2 秒` 念「一點二秒」、`96.8%` 念「百分之九十六點八」）；全大寫的縮寫（`API`、`GPT`）一個字母一個字母念，`iOS`、`ChatGPT` 這類大小寫夾在一起的拆開念。念錯時一樣用 `pronounce` 改寫。
 - **授權與標示**：程式與模型都是 Apache-2.0／MIT／CMU 的授權（見 repo 的 `THIRD_PARTY_NOTICES`），但 PrimeTTS 沒寫 v2 的訓練音檔是哪個模型合成的；同一個心然聲音在 v2.1 寫明來自 Microsoft 的 VibeVoice，而 Microsoft 寫明 VibeVoice 只限研究用途、不建議商用。這不是授權條款，但使用者要拿去做商用影片時，請他自己評估。用本機語音時，分鏡表最上層的 `badge` 建議寫「AI 旁白」，讓看的人知道是合成的聲音。
 
+## 逐字時間
+
+旁白合成好之後，`narrate.mjs` 對每一頁的音檔做一次語音轉文字（SenseVoice，透過 sherpa-onnx），不管旁白是哪一家合成的；條列與字幕照每個字實際念到的時間出現，存在那一頁音檔旁的 `.json`。在使用者的電腦上跑，不用錢、聲音不會送出去，一頁約 0.1 秒。認出來的字跟旁白對不上（一模一樣的不到三成）時，那一頁照字數估。
+
+- **第一次要安裝**：模型、簡繁字表與 sherpa-onnx 執行環境要下載約 175 MB（裝好後佔約 283 MB），放在 `~/.cache/make-demo-video/word-timing`（環境變數 `MDV_WORD_TIMING_DIR` 可以改），不跟外掛一起裝。還沒裝時 `narrate.mjs` 照樣合成，最後說字幕照字數估、要下載多少。**問過使用者才裝**：用 AskUserQuestion 問「下載逐字時間（約 175 MB）」或「先不要（字幕照字數估）」；同一次對話裡選過「先不要」就不再問。同意後：
+
+  ```bash
+  node <skill>/scripts/word-timing.mjs            # 看裝了沒、還缺什麼
+  node <skill>/scripts/word-timing.mjs --install  # 下載並照 sha256 驗證，中斷了重跑只補缺的
+  node <skill>/scripts/narrate.mjs --storyboard <out>/storyboard.json  # 已經合成的旁白不重新合成，只補上逐字時間
+  ```
+- **授權**：sherpa-onnx 是 Apache-2.0、簡繁字表（OpenCC）是 Apache-2.0；SenseVoice 模型是 FunASR 的模型授權，要求註明出處、保留模型名稱（見 repo 的 `THIRD_PARTY_NOTICES`）。
+
 ## 拍數
 
 這一包不排拍數，也不加程式配樂，分鏡表不用寫 `beat`。每一頁的長度＝前留白 0.4 秒＋旁白長度＋後留白 0.8 秒。
@@ -168,6 +181,8 @@ AI 語音偶爾會念錯多音字、人名或產品名。**使用者聽過、說
    ```bash
    node <skill>/scripts/narrate.mjs --storyboard <out>/storyboard.json
    ```
+
+   合成完會接著做逐字時間（見「逐字時間」）；還沒裝時它會說要下載多少，照那一節問過才裝。
 
    用 Gemini、Fish Audio 時，整份旁白一次合成、再照停頓切回每一頁，各頁的語速與音高才一致；所以只要有一頁改過，整份都會重新合成（費用一樣很少，`--dry-run` 會照整份估）。用 Azure、本機語音時一句一句合成，只合成改過的句子。都沒改就不會重新合成、不會重新付費。切不出每一頁時 `narrate.mjs` 會停下來、不寫音檔（那一次呼叫已經付費）：把它的說明轉告使用者，用 AskUserQuestion 問要「再跑一次整份合成」還是「改成每頁各自合成」；選每頁各自合成時先跑 `--dry-run --per-page` 讓使用者看費用，同意後才加 `--per-page` 合成。不要自己決定重跑。遇到免費額度的每分鐘上限（HTTP 429）會自己等一下再試；今天的額度用完時（要等超過一分鐘）會直接停下來，說大約多久後恢復，把那段話轉告使用者，不要一直重跑。
 
