@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 口述簡報的旁白：把分鏡表裡每一頁的 narration 合成成音檔，存在分鏡表旁邊的 narration/。
 // 同樣的字、同樣的聲音合成過就不再合成。Gemini、Fish Audio 整份一次合成（有一頁改過就整份重新合成）；本機與 Azure 一句一句合成，改一句只重新合成那一句。
+// 合成完對每一頁做一次語音轉文字，存逐字時間（word-timing/，裝了才做，本機跑、不用錢）；已經合成過的頁只補逐字時間。
 // 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；沒寫 tts 時有 GEMINI_API_KEY 用 Gemini，沒有用本機。各家的金鑰看 cuts/narrated-slides/cut.md。
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
@@ -8,12 +9,14 @@
 //   --json 說明改印成一行 { pending, report, provider, voice }（面板讀的；pending 是要合成幾段）。停下來時也先印 { provider, voice, install }，面板照它標出用哪一家；
 //   install 是 { mb, diskMb }（要下載幾 MB、裝好後佔幾 MB），只在本機語音還沒裝時有。
 //   --provider 面板估價時用的那一家；這次挑到的不同（例如面板沒有金鑰、Claude 的 shell 有）就停下來，不合成。
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
 import { localTtsStatus } from "./local-tts/assets.mjs";
-import { dryRunReport, dryRunSummary, joinSentences, modeFor, narrationJobs, pronounceProblems, splitDeck, spoken, timingFile, todoFor, voiceProblems } from "./narration.mjs";
+import { MODEL, installHint as wordTimingHint, wordTimingStatus } from "./word-timing/assets.mjs";
+import { audioId, dryRunReport, dryRunSummary, joinSentences, modeFor, narrationJobs, pronounceProblems, splitDeck, spoken, timingFile, todoFor, voiceProblems } from "./narration.mjs";
 import { PROVIDERS, defaultProvider, pickVoice, readWav, resolveVoice, synthesize, toPcm, wav } from "./tts.mjs";
 
 async function main() {
@@ -85,6 +88,15 @@ async function main() {
   } else {
     await synthesizePages(todo, { perPage: mode === "page", synth, save: saved });
   }
+  await addWordTiming(jobs, {
+    status: () => wordTimingStatus(process.env),
+    // 用到才載入：sherpa-onnx-node 是裝在快取資料夾的原生套件
+    recognizer: async () => (await import("./word-timing/recognize.mjs")).loadRecognizer(process.env),
+    load: (f) => readFile(f),
+    readTiming: async (job) => (existsSync(timingFile(job.file)) ? JSON.parse(await readFile(timingFile(job.file), "utf8")) : {}),
+    writeTiming: (job, timing) => writeFile(timingFile(job.file), JSON.stringify(timing) + "\n"),
+    log: (m) => console.log(m),
+  });
   // 面板（hooks/register.tsx）認「旁白合成完成」這幾個字判斷合成好了，改措辭要一起改
   console.log(`旁白合成完成：${todo.length} 段，花了 ${Math.round((Date.now() - started) / 1000)} 秒。接著跑 check.mjs 看時間，再 render.mjs 算圖。`);
 }
@@ -133,6 +145,40 @@ export async function synthesizeSentences(todo, { synth, load, saveSentence, sav
     const page = joinSentences(audios);
     await savePage(job, wav(toPcm(page.samples), page.rate), { sentences: page.sentences });
   }
+}
+
+/**
+ * 逐字時間：合成好的每一頁做一次語音轉文字（本機，不用錢），認出來的字與時間存進那一頁的 .json（timingFile 的 words）。
+ * 同一個模型、同一個音檔（audioId）做過的就跳過：音檔重新合成過（不管哪一家）就重做。
+ * 逐字時間是加分的：還沒裝、或做到一半出錯（模型壞了、原生套件載入失敗）都不擋合成，字幕照字數估，印出原因。
+ */
+export async function addWordTiming(jobs, { status, recognizer, load, readTiming, writeTiming, log }) {
+  const todo = [];
+  for (const job of jobs) {
+    if (!existsSync(job.file)) continue;
+    const [timing, audio] = [await readTiming(job), await load(job.file)];
+    const id = audioId(audio);
+    if (timing.words?.model !== MODEL || timing.words.audio !== id) todo.push({ job, timing, audio, id });
+  }
+  if (!todo.length) return 0;
+  const s = status();
+  if (!s.ready) {
+    log(wordTimingHint(s));
+    return 0;
+  }
+  let done = 0;
+  try {
+    const recognize = await recognizer();
+    for (const { job, timing, audio, id } of todo) {
+      await writeTiming(job, { ...timing, words: { ...recognize(audio), audio: id } });
+      done++;
+    }
+  } catch (err) {
+    log(`逐字時間沒做完（${done}/${todo.length} 頁），其餘的頁字幕照字數估：${err.message}`);
+    return done;
+  }
+  log(`逐字時間：${done} 頁照每個字念到的時間排字幕與條列。`);
+  return done;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

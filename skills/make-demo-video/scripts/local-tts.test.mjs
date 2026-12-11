@@ -127,15 +127,18 @@ test("g2pEn：複數的縮寫（APIs、KPIs）字母念完再接 s", () => {
   assert.deepEqual(g2pEn("GPUs"), ["JH", "IY1", "P", "IY1", "Y", "UW1", "Z"]);
 });
 
-test("文件寫的下載大小跟程式算的一樣（README 英中、cut.md）", async () => {
+test("文件寫的下載大小跟程式算的一樣（本機語音與逐字時間；README 英中、cut.md）", async () => {
   const { readFile } = await import("node:fs/promises");
   const { localTtsStatus } = await import("./local-tts/assets.mjs");
-  const { mb, diskMb } = localTtsStatus({ MDV_LOCAL_TTS_DIR: "/nonexistent-local-tts" });
+  const { wordTimingStatus } = await import("./word-timing/assets.mjs");
+  const local = localTtsStatus({ MDV_LOCAL_TTS_DIR: "/nonexistent-local-tts" });
+  const words = wordTimingStatus({ MDV_WORD_TIMING_DIR: "/nonexistent-word-timing" });
+  const known = [local.mb, local.diskMb, words.mb, words.diskMb];
   const root = new URL("../../../", import.meta.url);
   for (const file of ["README.md", "README.zh-TW.md", "skills/make-demo-video/cuts/narrated-slides/cut.md"]) {
     const text = await readFile(new URL(file, root), "utf8");
     const sizes = [...text.matchAll(/(?:約|about) (\d+) MB/g)].map((m) => Number(m[1]));
-    assert.ok(sizes.length, `${file} 沒寫下載大小`);
-    for (const n of sizes) assert.ok(n === mb || n === diskMb, `${file} 寫 ${n} MB，程式算的是下載 ${mb}、裝好後 ${diskMb}`);
+    for (const n of known) assert.ok(sizes.includes(n), `${file} 沒寫 ${n} MB`);
+    for (const n of sizes) assert.ok(known.includes(n), `${file} 寫 ${n} MB，程式算的是本機語音下載 ${local.mb}、裝好後 ${local.diskMb}，逐字時間下載 ${words.mb}、裝好後 ${words.diskMb}`);
   }
 });

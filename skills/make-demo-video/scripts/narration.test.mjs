@@ -10,7 +10,7 @@ test("字幕：照句號切；太長的句子再照逗號切；位置用不含�
   assert.equal(subs[0].from, 0);
   assert.equal(subs.at(-1).to, subs.reduce((n, s) => n + (s.to - s.from), 0), "各段首尾相接");
   assert.deepEqual(splitSubs("短句。").map((s) => s.text), ["短句。"]);
-  assert.deepEqual(splitSubs("沒有標點的一句話"), [{ text: "沒有標點的一句話", from: 0, to: 8, sentence: 0 }]);
+  assert.deepEqual(splitSubs("沒有標點的一句話"), [{ text: "沒有標點的一句話", from: 0, to: 8, start: 0, end: 8, sentence: 0 }]);
   assert.deepEqual(subs.map((s) => s.sentence), [0, 0, 1], "記得是第幾句（逐句合成時照句界排）");
 });
 

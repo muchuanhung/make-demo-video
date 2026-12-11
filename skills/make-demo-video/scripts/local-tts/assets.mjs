@@ -1,11 +1,13 @@
 // 本機語音要下載的東西：ONNX 執行環境（onnxruntime-node）、PrimeTTS 與 g2pW 模型、字表。
 // 都放在快取資料夾（預設 ~/.cache/make-demo-video/local-tts，可用 MDV_LOCAL_TTS_DIR 改），第一次用時問過使用者才下載。
 // 每個檔案照 sha256 驗證，下載到 .part 驗過才改名，中斷了重跑只補缺的。
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { download, installRuntime, runtimeInstalled, save, verify } from "../downloads.mjs";
+
+export { runtimeDir } from "../downloads.mjs";
 
 // downloadMb 是 npm 下載的壓縮檔，diskMb 是裝好後的大小（裡面三個平台的執行檔各一份）
 export const RUNTIME = { name: "onnxruntime-node", version: "1.31.1", downloadMb: 115, diskMb: 296 };
@@ -31,16 +33,12 @@ export const FILES = [
 ];
 
 export const localTtsDir = (env = process.env) => env.MDV_LOCAL_TTS_DIR || path.join(os.homedir(), ".cache", "make-demo-video", "local-tts");
-export const runtimeDir = (dir) => path.join(dir, "runtime");
-// npm 裝完才寫這個檔：裝到一半被中斷（Ctrl-C）時不會被當成裝好了
-const INSTALLED = ".installed";
-const runtimeInstalled = (dir) => existsSync(path.join(runtimeDir(dir), INSTALLED));
 
 /** 還缺哪些東西；mb 是還要下載多少，diskMb 是這些裝好後佔多少空間。 */
 export function localTtsStatus(env = process.env) {
   const dir = localTtsDir(env);
   const files = FILES.filter((f) => !existsSync(path.join(dir, f.name)));
-  const runtime = !runtimeInstalled(dir);
+  const runtime = !runtimeInstalled(dir, RUNTIME);
   const fileMb = files.reduce((n, f) => n + f.size, 0) / 1e6;
   return {
     dir,
@@ -60,8 +58,6 @@ export function installHint(s) {
   ].join("\n");
 }
 
-const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
-
 /**
  * 下載缺的檔案並驗證，再用 npm 裝 onnxruntime-node。
  * fetch、npm 可以換成假的（測試用）；npm(args, cwd) 回傳 Promise。
@@ -72,31 +68,12 @@ export async function installLocalTts({ env = process.env, fetch = globalThis.fe
   for (const f of FILES) {
     const target = path.join(dir, f.name);
     if (existsSync(target)) continue;
-    let buf;
-    if (f.data && env.MDV_LOCAL_TTS_DATA) buf = await readLocal(path.join(env.MDV_LOCAL_TTS_DATA, f.name));
-    else {
-      const url = f.data ? `${DATA_URL}/${f.name}` : f.from;
-      log(`下載 ${f.name}（${Math.round(f.size / 1e6) || "<1"} MB）`);
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`下載 ${f.name} 失敗：HTTP ${res.status}（${url}）`);
-      buf = Buffer.from(await res.arrayBuffer());
-    }
-    if (sha256(buf) !== f.sha256) throw new Error(`${f.name} 的內容跟預期的不一樣（sha256 不符），沒有存檔；可能下載到一半或來源被改過。`);
-    await writeFile(target + ".part", buf);
-    await rename(target + ".part", target);
+    const buf =
+      f.data && env.MDV_LOCAL_TTS_DATA
+        ? verify(await readLocal(path.join(env.MDV_LOCAL_TTS_DATA, f.name)), f)
+        : await download(fetch, { ...f, url: f.data ? `${DATA_URL}/${f.name}` : f.from }, log);
+    await save(target, buf);
   }
-  if (!runtimeInstalled(dir)) {
-    log(`安裝 ${RUNTIME.name} ${RUNTIME.version}（下載約 ${RUNTIME.downloadMb} MB）`);
-    const rt = runtimeDir(dir);
-    await mkdir(rt, { recursive: true });
-    await writeFile(path.join(rt, "package.json"), JSON.stringify({ private: true }) + "\n");
-    try {
-      await npm(["install", "--no-audit", "--no-fund", "--omit=dev", "--ignore-scripts", `${RUNTIME.name}@${RUNTIME.version}`], rt);
-      await writeFile(path.join(rt, INSTALLED), `${RUNTIME.name}@${RUNTIME.version}\n`);
-    } catch (err) {
-      await rm(path.join(rt, "node_modules"), { recursive: true, force: true });
-      throw new Error(`安裝 ${RUNTIME.name} 失敗：${err.message}`);
-    }
-  }
+  await installRuntime(dir, RUNTIME, npm, log);
   return localTtsStatus(env);
 }
