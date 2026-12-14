@@ -83,14 +83,14 @@ test("安裝：模型那一包照 sha256 驗證、解開只留模型與字表，
   const { createHash } = await import("node:crypto");
   const { mkdtemp, mkdir, readdir, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
-  const { ARCHIVE, RUNTIME, VARIANTS, installWordTiming, wordTimingStatus } = await import("./word-timing/assets.mjs");
+  const { ARCHIVE, RUNTIME, VAD, VARIANTS, installWordTiming, wordTimingStatus } = await import("./word-timing/assets.mjs");
   const sha = (b) => createHash("sha256").update(b).digest("hex");
   const dir = await mkdtemp(`${tmpdir()}/word-timing-`);
   const env = { MDV_WORD_TIMING_DIR: dir };
   const before = wordTimingStatus(env);
   assert.equal(before.ready, false);
-  assert.deepEqual(before.missing, [RUNTIME.name, ...ARCHIVE.files.map((f) => f.name), VARIANTS.name]);
-  assert.equal(before.mb, Math.round((ARCHIVE.size + VARIANTS.size) / 1e6 + RUNTIME.downloadMb), "要下載的是壓縮檔");
+  assert.deepEqual(before.missing, [RUNTIME.name, ...ARCHIVE.files.map((f) => f.name), VARIANTS.name, VAD.name]);
+  assert.equal(before.mb, Math.round((ARCHIVE.size + VARIANTS.size + VAD.size) / 1e6 + RUNTIME.downloadMb), "要下載的是壓縮檔");
 
   // 下載的內容對不上 sha256 時不存檔
   const bad = installWordTiming({ env, fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }), untar: async () => {}, npm: async () => {} });
@@ -98,10 +98,11 @@ test("安裝：模型那一包照 sha256 驗證、解開只留模型與字表，
   assert.deepEqual(await readdir(dir), []);
 
   // 假的內容：測試把 sha256 換成假內容的
-  const body = { [ARCHIVE.url]: Buffer.from("archive"), [VARIANTS.url]: Buffer.from("这\t這\n") };
-  const saved = { sha256: ARCHIVE.sha256, variants: VARIANTS.sha256, files: ARCHIVE.files.map((f) => f.sha256) };
+  const body = { [ARCHIVE.url]: Buffer.from("archive"), [VARIANTS.url]: Buffer.from("这\t這\n"), [VAD.url]: Buffer.from("vad") };
+  const saved = { sha256: ARCHIVE.sha256, variants: VARIANTS.sha256, vad: VAD.sha256, files: ARCHIVE.files.map((f) => f.sha256) };
   ARCHIVE.sha256 = sha(body[ARCHIVE.url]);
   VARIANTS.sha256 = sha(body[VARIANTS.url]);
+  VAD.sha256 = sha(body[VAD.url]);
   ARCHIVE.files.forEach((f) => { f.sha256 = sha(Buffer.from(f.name)); });
   try {
     const fetch = async (url) => ({ ok: true, arrayBuffer: async () => body[url] });
@@ -123,7 +124,7 @@ test("安裝：模型那一包照 sha256 驗證、解開只留模型與字表，
     assert.equal(after.ready, true);
     const folder = ARCHIVE.name.replace(/\.tar\.bz2$/, "");
     assert.deepEqual(untarCalls[0], [`${folder}/model.int8.onnx`, `${folder}/tokens.txt`]);
-    assert.deepEqual((await readdir(dir)).sort(), ["STCharacters.txt", "model.int8.onnx", "model.txt", "runtime", "tokens.txt"], "下載的那一包與解開的暫存資料夾都刪掉");
+    assert.deepEqual((await readdir(dir)).sort(), ["STCharacters.txt", "model.int8.onnx", "model.txt", "runtime", "silero_vad.onnx", "tokens.txt"], "下載的那一包與解開的暫存資料夾都刪掉");
     assert.equal(npmCalls[0][0].at(-1), `${RUNTIME.name}@${RUNTIME.version}`);
     assert.equal(npmCalls[0][1], `${dir}/runtime`);
     // 都裝好了：不再下載
@@ -138,9 +139,17 @@ test("安裝：模型那一包照 sha256 驗證、解開只留模型與字表，
     assert.equal(npmCalls.length, 1);
     assert.equal((await readFile(`${dir}/runtime/.installed`, "utf8")).trim(), `${RUNTIME.name}@${RUNTIME.version}`);
     assert.equal(wordTimingStatus(env).ready, true);
+    // 逐字時間裝過、還沒有 VAD（加錄音輸入之前裝的）：逐字時間照樣能用，本機轉錄音才要補裝
+    const { rm } = await import("node:fs/promises");
+    await rm(`${dir}/${VAD.name}`);
+    assert.equal(wordTimingStatus(env).ready, true);
+    assert.deepEqual(wordTimingStatus(env, { vad: true }), { dir, ready: false, missing: [VAD.name], mb: 1, diskMb: 1 });
+    await installWordTiming({ env, fetch, untar, npm: async () => assert.fail("不該再裝") });
+    assert.equal(wordTimingStatus(env, { vad: true }).ready, true);
   } finally {
     ARCHIVE.sha256 = saved.sha256;
     VARIANTS.sha256 = saved.variants;
+    VAD.sha256 = saved.vad;
     ARCHIVE.files.forEach((f, i) => { f.sha256 = saved.files[i]; });
   }
 });

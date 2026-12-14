@@ -2,7 +2,7 @@
 // 逐字時間（SenseVoice 語音轉文字）的安裝：看還缺什麼、要下載多少，問過使用者才加 --install 下載。
 // 用法：node word-timing.mjs [--install] [--json]
 //   不加參數只印出狀態；--json 印成一行 { dir, ready, missing, mb, diskMb }。
-//   --install 下載模型與簡繁字表、用 npm 裝 sherpa-onnx-node 到快取資料夾（預設 ~/.cache/make-demo-video/word-timing）。
+//   --install 下載模型、簡繁字表與切段用的 VAD，用 npm 裝 sherpa-onnx-node 到快取資料夾（預設 ~/.cache/make-demo-video/word-timing）。
 // 裝好後再跑一次 narrate.mjs：已經合成的旁白不重新合成，只補上逐字時間。
 import { pathToFileURL } from "node:url";
 import { npm, run } from "./downloads.mjs";
