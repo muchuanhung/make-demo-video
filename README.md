@@ -68,6 +68,12 @@ The pane shows thumbnails in the VS Code Claude chat panel and in terminals with
 
 The pane's UI is in Traditional Chinese only.
 
+### Made with make-demo-video
+
+Made a video with it? Post it in [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell) with a link to your project and the cut you used. Selected ones get listed here.
+
+Stuck, or the cut didn't fit your material? [Open an issue](https://github.com/muchuanhung/make-demo-video/issues/new) with what you gave it and what came out; that's how new cuts get decided.
+
 ### Tested
 
 On macOS only; no promise for other platforms or later Claude Code versions.
