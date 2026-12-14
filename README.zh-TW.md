@@ -66,6 +66,12 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 面板在 VS Code 的 Claude 聊天面板，以及支援 kitty graphics 的終端機（Ghostty、kitty）顯示縮圖；沒有面板的環境（例如 `claude -p`）會改用對話框問同樣的問題。
 
+### 用它做的影片
+
+用它做了影片嗎？歡迎貼到 [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell)，附上專案連結和用的剪法，精選的會列在這裡。
+
+卡住了，或剪法不適合你的素材？[開個 issue](https://github.com/muchuanhung/make-demo-video/issues/new)，寫你給了什麼、做出來是什麼樣子；下一個剪法就照這些回饋決定。
+
 ### 實測過
 
 只在 macOS 上實測過，不保證其他平台或之後的 Claude Code 版本。
