@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { PROVIDERS, VOICES, cacheKey, ttsRequest, estimate, geminiAudio, geminiRequest, pickVoice, readWav, retryAfter, stripProvenance, synthesize, wav } from "./tts.mjs";
+import { PROVIDERS, VOICES, cacheKey, ttsRequest, estimate, geminiAudio, geminiRequest, pickVoice, readWav, stripProvenance, synthesize, wav } from "./tts.mjs";
 
 const GEMINI = pickVoice({ GEMINI_API_KEY: "g" });
 
@@ -71,16 +71,6 @@ test("Gemini 回應 → WAV：取樣率照 mimeType、切掉憑證；沒有音�
   assert.equal(out.length, 44 + pcm.length);
   assert.deepEqual(readWav(out), { rate: 24000, channels: 1, samples: Float32Array.from([1, 2, 3, 4].map((v) => v / 32768)), seconds: 4 / 24000 });
   assert.throws(() => geminiAudio({ candidates: [{ finishReason: "SAFETY" }] }), /沒有音訊（SAFETY）/);
-});
-
-test("429 要等多久：有 retryDelay 照它，沒有就 10、20、40 秒；其他錯誤不重試", () => {
-  const body = { error: { code: 429, details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "17s" }] } };
-  assert.equal(retryAfter(429, body, 0), 17);
-  assert.equal(retryAfter(429, { error: { code: 429 } }, 0), 10);
-  assert.equal(retryAfter(429, null, 2), 40);
-  assert.equal(retryAfter(429, null, 3), null, "最多重試 3 次");
-  assert.equal(retryAfter(400, null, 0), null);
-  assert.equal(retryAfter(503, null, 0), 10, "伺服器忙也重試");
 });
 
 test("合成：429 等一下再試，成功就回傳 WAV；一直失敗時錯誤訊息帶 HTTP 狀態，不帶金鑰", async () => {

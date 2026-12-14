@@ -1,6 +1,6 @@
 ---
 name: make-demo-video
-description: 把一個 repo、網址、PDF 或一段文字變成一支 demo 影片（MP4＋GIF，可放進 README）。流程是四步：讀素材選剪法 → 寫腳本 → 排分鏡 → 算圖輸出，影片由瀏覽器逐格算圖、ffmpeg 合成，改分鏡表就能重出。當使用者說「做 demo 影片」「幫我做 README 動圖」「把這個專案做成影片」「做一支介紹影片」「把這篇文章做成短片」，或直接呼叫 /make-demo-video 時使用。
+description: 把一個 repo、網址、PDF、一段文字或一段錄音變成一支 demo 影片（MP4＋GIF，可放進 README）。流程是四步：讀素材選剪法 → 寫腳本 → 排分鏡 → 算圖輸出，影片由瀏覽器逐格算圖、ffmpeg 合成，改分鏡表就能重出。當使用者說「做 demo 影片」「幫我做 README 動圖」「把這個專案做成影片」「做一支介紹影片」「把這篇文章做成短片」「把這段錄音做成週報影片」，或直接呼叫 /make-demo-video 時使用。
 ---
 
 # make-demo-video
@@ -50,6 +50,7 @@ cd <本 skill 的資料夾> && { npm ls --depth=0 >/dev/null 2>&1 || npm install
 | GitHub 網址 | `gh repo view <owner/repo>` 與 README；沒有 gh 就用網頁抓取 |
 | 網站網址 | 網頁抓取讀文字，再截圖（見下方「網站截圖」）；抓到的只有「載入中」或空白（前端算畫面的網站）時，以截圖和錨點檔為準 |
 | PDF、文章、一段文字 | 直接讀，整理成重點 |
+| 一段錄音（m4a、mp3、wav…），要做成口述簡報 | 用口述簡報剪法，照它的 `cut.md`「錄音輸入」跑 `transcribe.mjs` 轉成逐字稿（先 `--dry-run`，用 Gemini 會送出錄音、要付費，問過使用者才轉），再整理成 `script.md` |
 | 做好的簡報（PDF 或每頁一張圖），要做成口述簡報 | 用口述簡報剪法，照它的 `cut.md`「用自己的簡報」跑 `import-deck.mjs` 轉成每頁一張圖、讀每頁的字 |
 
 **網站截圖**：操作示範剪法改截桌機版、一步一張（照它的 `cut.md`「截圖」）。其他剪法預設截手機版整頁長圖，給手機鏡頭在手機框裡捲動。挑 3–5 頁最能代表網站的頁面（首頁、每個主要作品或功能頁、文章、關於或聯絡），每頁用 `--name` 取不同檔名。網站只有一頁（單頁應用、功能都在首頁）時，截首頁一張就夠，之後每一句用同一張長圖捲到不同段落：
@@ -350,7 +351,7 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
 - 低階幕別都可以加 `caption`（字幕）、`step`（上方標籤）、`tone`、`transition`（`cut`、`fade`、`slide`、`blur`、`wipe`、`push`、`zoom`、`flash`、`iris`）。
 - `focus`、`clicks` 的 `at` 是這一幕的進度（0–1），`x`、`y` 是圖片上的位置比例。
 
-**口述簡報的鏡頭模板**（`slide-` 開頭：標題頁 `slide-title`、條列頁 `slide-points`、數字頁 `slide-number`、時間軸頁 `slide-timeline`、進度環頁 `slide-progress`、引言頁 `slide-quote`、整頁簡報 `slide-image`）都多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）；各版型什麼時候用、要寫哪些欄位（`items`、`value`、`before`、`by`、`image`）看口述簡報的 `cut.md`。秒數、底部字幕（`subs`）、聲波（`wave`），以及條列、數字、時間軸節點、進度環在旁白念到時出現的時間，都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；所以畫面上的字要從旁白裡摘。這些鏡頭不套快節奏的規則，一頁最長 180 秒；各版型的其他檢查（節點數、字數、使用次數）見 `cut.md`。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`；也可以加 `tts`（`gemini`、`azure`、`fish`、`local`；沒寫時有 `GEMINI_API_KEY` 用 `gemini`，沒有用 `local`）與 `voice`（例如 Gemini 的 `"Kore"` 女聲、`"Achird"` 男聲），面板 ④ 可以直接切換，各家的金鑰與聲音看口述簡報的 `cut.md`。
+**口述簡報的鏡頭模板**（`slide-` 開頭：標題頁 `slide-title`、條列頁 `slide-points`、數字頁 `slide-number`、時間軸頁 `slide-timeline`、進度環頁 `slide-progress`、引言頁 `slide-quote`、整頁簡報 `slide-image`）都多一個欄位 `narration`（這一頁要念的旁白，照抄 `script.md` 那一行）；各版型什麼時候用、要寫哪些欄位（`items`、`value`、`before`、`by`、`image`）看口述簡報的 `cut.md`。秒數、底部字幕（`subs`）、聲波（`wave`），以及條列、數字、時間軸節點、進度環在旁白念到時出現的時間，都由 `loadStoryboard` 照 `narration/` 裡的旁白音檔算，不寫 `seconds`、`beats`；所以畫面上的字要從旁白裡摘。這些鏡頭不套快節奏的規則，一頁最長 180 秒；各版型的其他檢查（節點數、字數、使用次數）見 `cut.md`。分鏡表最上層可以寫 `footer`（左下角說明）與 `badge`（右上角標章，例如「AI 旁白」），每頁都會出現。分鏡表最上層可以加破音字詞典 `pronounce`（`{ "原文": "念法" }`），只改寫送去合成的文字，寫法看口述簡報的 `cut.md`；錄音輸入時可以加專有名詞詞彙表 `glossary`（字串陣列），只用在轉文字與整理旁白；也可以加 `tts`（`gemini`、`azure`、`fish`、`local`；沒寫時有 `GEMINI_API_KEY` 用 `gemini`，沒有用 `local`）與 `voice`（例如 Gemini 的 `"Kore"` 女聲、`"Achird"` 男聲），面板 ④ 可以直接切換，各家的金鑰與聲音看口述簡報的 `cut.md`。
 
 **操作示範的鏡頭模板**（`reveal`、`home`、`seek`、`burst`、`click`、`expand`、`focus`、`dock`）在 `scripts/walkthrough.mjs`，各自展開成下面的 `page` 幕；怎麼排、各寫哪些欄位看操作示範剪法的 `cut.md`。這些鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒），檢查是 `page` 幕自己的（運鏡、點擊、螢光筆、按按鈕）。
 

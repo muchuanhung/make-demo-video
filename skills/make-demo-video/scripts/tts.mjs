@@ -1,6 +1,7 @@
 // 口述簡報的旁白合成：組 Gemini／Azure／Fish Audio 的請求、把回應變成 WAV、估費用；本機語音見 local-tts/。
 // 金鑰只從環境變數讀，只放在請求標頭，不寫進任何檔案。
 import { createHash } from "node:crypto";
+import { request, wait } from "./http.mjs";
 import { installHint, localTtsStatus } from "./local-tts/assets.mjs";
 
 const GEMINI_STYLE = "natural and conversational, like giving a weekly progress update to colleagues";
@@ -218,46 +219,15 @@ export function geminiAudio(json) {
   return wav(stripProvenance(Buffer.from(part.inlineData.data, "base64")), rate);
 }
 
-const BACKOFF = [10, 20, 40];
-const MAX_WAIT = 60; // 秒：要等更久就不重試，直接說明
-/**
- * 第 attempt 次失敗後要等幾秒再試；不該重試時回傳 null。
- * 429（免費額度每分鐘只能呼叫幾次）與 5xx 才重試；回應有 RetryInfo 的 retryDelay 就照它。
- */
-export function retryAfter(status, body, attempt) {
-  if (attempt >= BACKOFF.length || !(status === 429 || status >= 500)) return null;
-  const delay = body?.error?.details?.find((d) => d?.retryDelay)?.retryDelay;
-  const seconds = Number.parseFloat(delay);
-  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : BACKOFF[attempt];
-}
-
 /** 合成一段旁白，回傳 WAV。fetch、sleep 可以換成假的（測試用）。 */
-export async function synthesize(v, text, { env = process.env, fetch = globalThis.fetch, sleep = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = () => {} } = {}) {
+export async function synthesize(v, text, { env = process.env, fetch = globalThis.fetch, sleep = wait, log = () => {} } = {}) {
   if (v.provider === "local") {
     const { speakLocal } = await import("./local-tts/engine.mjs");
     const { pcm, rate } = await speakLocal(text, { env });
     return wav(pcm, rate);
   }
   const { url, init } = ttsRequest(v, text, env);
-  const name = PROVIDERS[v.provider]?.label ?? v.provider;
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(120_000) });
-    if (res.ok) return audioOf(v, res);
-    const raw = await res.text();
-    let body = null;
-    try { body = JSON.parse(raw); } catch {}
-    // Azure 的 429 把要等幾秒放在 Retry-After 標頭
-    const header = Number.parseFloat(res.headers?.get?.("retry-after") ?? "");
-    const wait = Number.isFinite(header) && header > 0 && attempt < BACKOFF.length ? Math.ceil(header) : retryAfter(res.status, body, attempt);
-    if (wait == null) throw new Error(`${name} 語音合成失敗：HTTP ${res.status}：${String(body?.error?.message ?? body?.message ?? raw).slice(0, 300)}`);
-    // 要等超過一分鐘通常是今天的額度用完了（Gemini 免費額度太平洋時間午夜重置），不要讓人對著終端機乾等
-    if (wait > MAX_WAIT) {
-      const fix = v.provider === "gemini" ? "到 Google AI Studio 綁帳單改用付費額度" : `到 ${name} 的後台看額度與方案`;
-      throw new Error(`${name} 的額度用完了（HTTP ${res.status}），要等約 ${Math.ceil(wait / 60)} 分鐘才會恢復。可以晚點再跑，或${fix}。`);
-    }
-    log(`${name} 回 HTTP ${res.status}，${wait} 秒後重試（第 ${attempt + 1} 次）`);
-    await sleep(wait);
-  }
+  return audioOf(v, await request(url, init, { provider: v.provider, name: PROVIDERS[v.provider].label, what: "語音合成", fetch, sleep, log }));
 }
 
 // Gemini TTS 照輸出的音訊計費：每秒 25 個 token，gemini-3.8-flash-tts 每百萬 token 9 美元（2026 年底前的價格，2027 起 18 美元）。

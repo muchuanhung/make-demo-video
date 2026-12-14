@@ -230,6 +230,14 @@ export function pronounceProblems(board) {
   return out;
 }
 
+const isTerms = (x) => Array.isArray(x) && x.every((t) => typeof t === "string" && t.trim());
+
+/** 分鏡表最上層的 glossary（專有名詞，錄音轉文字時提示 Gemini）格式不對時說哪裡錯；不擋算圖，只提醒。 */
+export function glossaryProblems(board) {
+  if (board.glossary === undefined || isTerms(board.glossary)) return [];
+  return ['glossary 要寫成字串陣列，例如 ["Stripe", "LINE Pay", "王小明"]'];
+}
+
 /**
  * 旁白頁的 seconds、itemsAt、subs 照音檔算；音檔用 narration/index.json 記的聲音找。
  * 對不到音檔的頁照字數估長度、列在 missing：縮圖與檢查照樣能跑，只有算圖擋下。
@@ -243,7 +251,7 @@ export async function attachNarration(board, dir) {
   const last = existsSync(index) ? JSON.parse(await readFile(index, "utf8")).voice : null;
   // 沒寫 tts 時照上次合成的那一家檢查聲音名字，還沒合成過才看金鑰
   out.problems.push(...dict.problems, ...voiceProblems(board, last?.provider ?? defaultProvider(process.env)));
-  out.warnings.push(...dict.warnings);
+  out.warnings.push(...dict.warnings, ...glossaryProblems(board).map((message) => ({ row: null, message })));
   // 分鏡表寫了 tts、voice 而且跟上次合成的不同才照新的找音檔；沒寫 tts 時照上次那一家（預設看有沒有金鑰，算圖時的環境不一定跟合成時一樣）。不看環境變數：FISH_VOICE 這類變數常只帶在 narrate.mjs 的指令前面，算圖時沒有
   const changed = last && ((board.tts && board.tts !== last.provider) || (board.voice && board.voice !== last.voice));
   const voice = changed ? resolveVoice(process.env, board) : last;
