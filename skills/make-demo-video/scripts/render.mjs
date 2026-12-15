@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 分鏡表 ＋ 風格 → MP4、GIF、結果頁。
-// 用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--no-gif] [--no-open]
+// 用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]
 import { readFile, writeFile, mkdir, stat, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -11,10 +11,11 @@ import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPl
 import { resultPage, loadCredit } from "./result-page.mjs";
 import { soundtrack, toWav, musicPlan, mixNarration, SAMPLE_RATE } from "./soundtrack.mjs";
 import { readWav } from "./tts.mjs";
+import { shootFrames, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 
 const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open", "music"]);
 if (!args.storyboard || !args.style) {
-  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--no-gif] [--no-open]");
+  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]");
   process.exit(2);
 }
 
@@ -26,6 +27,8 @@ if (!(Number.isInteger(sub) && sub >= 1 && sub <= 8)) {
   console.error("--motion-blur 要是 1–8 的整數（每格拍幾張再平均，建議 6）");
   process.exit(2);
 }
+// 同時開幾個分頁算圖
+const pages = pageCountOrExit(args.pages);
 const outDir = path.resolve(args.out || path.dirname(args.storyboard));
 const name = args.name || "demo";
 
@@ -51,12 +54,18 @@ async function main() {
   await writeFile(playerFile, await buildPlayer(board, style));
 
   const browser = await launchBrowser();
+  let opened = 0;
   const mp4 = path.join(outDir, `${name}.mp4`);
   try {
-    const page = await browser.newPage({ viewport: { width: board.width, height: board.height } });
-    page.on("pageerror", (err) => { throw new Error("播放器出錯：" + err.message); });
-    await page.goto("file://" + playerFile);
-    await page.evaluate(() => window.ready);
+    const frames = Math.round(board.duration * fps);
+    const workers = await Promise.all(Array.from({ length: Math.max(1, Math.min(pages, frames)) }, async () => {
+      const page = await browser.newPage({ viewport: { width: board.width, height: board.height } });
+      page.on("pageerror", (err) => { throw new Error("播放器出錯：" + err.message); });
+      await page.goto("file://" + playerFile);
+      await page.evaluate(() => window.ready);
+      return page;
+    }));
+    opened = workers.length;
 
     // 配樂與旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg
     const narrated = board.narration?.length > 0;
@@ -86,25 +95,19 @@ async function main() {
     ffmpeg.stderr.on("data", (d) => (ffmpegErr += d));
     const closed = once(ffmpeg, "close");
 
-    const frames = Math.round(board.duration * fps);
     // 每一幕的起點：子格不能跨過換幕，否則硬切會被平均成兩幕疊在一起
     const cuts = [];
     board.scenes.reduce((t, s) => (cuts.push(t), t + s.seconds), 0);
     const sceneStart = (t) => cuts.findLast((c) => c <= t + 1e-6) ?? 0;
-    for (let i = 0; i < frames; i++) {
-      // 子格往前取半格（像 180 度快門），模糊拖在動作後面
-      const t0 = i / fps, from = sceneStart(t0);
-      for (let j = 0; j < sub; j++) {
-        await page.evaluate((t) => window.seek(t), Math.max(from, t0 - (0.5 * (sub - 1 - j)) / sub / fps));
-        const shot = await page.screenshot({ type: "jpeg", quality: 92 });
-        if (!ffmpeg.stdin.write(shot)) await once(ffmpeg.stdin, "drain");
-      }
-      if (i % fps === 0) process.stdout.write(`\r算圖中 ${Math.round((i / frames) * 100)}%`);
-    }
+    // 子格往前取半格（像 180 度快門），模糊拖在動作後面
+    await shootFrames({
+      pages: workers, count: frames, sub, fps, stdin: ffmpeg.stdin,
+      timeAt: (i, j) => Math.max(sceneStart(i / fps), i / fps - (0.5 * (sub - 1 - j)) / sub / fps),
+    }).catch((err) => explainPipeError(err, closed, () => ffmpegErr));
     ffmpeg.stdin.end();
-    const [code] = await closed;
+    const [code, signal] = await closed;
     if (wav) await rm(wav, { force: true });
-    if (code !== 0) throw new Error("ffmpeg 失敗：\n" + ffmpegErr.slice(-800));
+    if (code !== 0) throw ffmpegError(code, signal, ffmpegErr);
     process.stdout.write("\r算圖中 100%\n");
   } finally {
     await browser.close();
@@ -135,7 +138,7 @@ async function main() {
   }));
 
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  console.log(`完成，花了 ${seconds} 秒（影片 ${board.duration} 秒、${board.raw.length} 幕、風格 ${style.id}）`);
+  console.log(`完成，花了 ${seconds} 秒（影片 ${board.duration} 秒、${board.raw.length} 幕、風格 ${style.id}、${opened} 個分頁）`);
   console.log(`MP4   ${mp4}`);
   if (gif) {
     const mb = (await stat(gif)).size / 1048576;
