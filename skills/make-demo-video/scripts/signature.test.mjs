@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -79,4 +80,10 @@ test("resultLook：深底的招牌片沒指定卡片色時，卡片用比底色�
   // 淺底照舊用白卡；有指定 white 時用指定的
   assert.equal(resultLook(sig, { col: { bg: "#f1efe9", ink: "#0b0b0b" } }, "").style.colors.surface, "#ffffff");
   assert.equal(resultLook(sig, { col: { bg: "#f1efe9", ink: "#0b0b0b", white: "#f8f6f1" } }, "").style.colors.surface, "#f8f6f1");
+});
+
+test("signature.mjs render：--pages 寫錯時在開瀏覽器前結束，結束碼 2（跟 render.mjs 一樣）", () => {
+  const r = spawnSync("node", [path.join(here, "signature.mjs"), "render", path.join(here, "沒有這個檔.html"), "--pages", "0"], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--pages 要是 1–16 的整數/);
 });

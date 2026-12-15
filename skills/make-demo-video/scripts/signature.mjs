@@ -2,7 +2,7 @@
 // 招牌片（cuts/signature）的工具：Claude 寫好 reel.html 之後用它檢查、出每拍縮圖、算圖。
 // 用法：
 //   node signature.mjs beats  <out>/reel.html [--script <out>/script.md]   每拍一張縮圖＋自動檢查（沒過時結束碼 1）
-//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--no-gif] [--no-open]
+//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--no-gif] [--no-open]
 import { readFile, writeFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -15,6 +15,7 @@ import QRCode from "qrcode";
 import { parseArgs, launchBrowser, openFile } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { soundtrack, toWav, SAMPLE_RATE } from "./soundtrack.mjs";
+import { shootFrames, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 
 // ---------- 檢查（純函式，測試直接呼叫） ----------
 
@@ -73,7 +74,7 @@ function run(args) {
     const c = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     c.stderr.on("data", (d) => (err += d));
-    c.on("close", (code) => (code === 0 ? resolve(err) : reject(new Error("ffmpeg 失敗：\n" + err.slice(-800)))));
+    c.on("close", (code, signal) => (code === 0 ? resolve(err) : reject(ffmpegError(code, signal, err))));
   });
 }
 const psnr = async (a, b) => parsePsnr(await run(["-i", a, "-i", b, "-lavfi", "psnr", "-f", "null", "-"]));
@@ -133,20 +134,22 @@ function watchBadValues() {
   Element.prototype.setAttribute = function (k, v) { if (bad(v)) note(`<${this.tagName.toLowerCase()}> ${k}`, v); return setAttribute.call(this, k, v); };
 }
 
+/** 在 browser 裡開一個 reel.html 分頁，等字型載入、照 SIGNATURE 設好尺寸；出錯的訊息收在 errors。 */
+async function openReelPage(browser, htmlFile) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(watchBadValues);
+  await page.goto(pathToFileURL(htmlFile).href);
+  await page.waitForFunction(() => window.ready === true, null, { timeout: 60000 }).catch(() => errors.push("window.ready 一直沒有變成 true（字型載入失敗或程式出錯）"));
+  const s = await page.evaluate(() => window.SIGNATURE ?? null);
+  await page.setViewportSize({ width: s?.width || 720, height: s?.height || 1280 });
+  return { page, s, errors };
+}
+
 async function openReel(htmlFile) {
   const browser = await launchBrowser();
-  const sig = await (async () => {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.addInitScript(watchBadValues);
-    await page.goto(pathToFileURL(htmlFile).href);
-    await page.waitForFunction(() => window.ready === true, null, { timeout: 60000 }).catch(() => errors.push("window.ready 一直沒有變成 true（字型載入失敗或程式出錯）"));
-    const s = await page.evaluate(() => window.SIGNATURE ?? null);
-    await page.setViewportSize({ width: s?.width || 720, height: s?.height || 1280 });
-    return { page, s, errors };
-  })();
-  return { browser, ...sig };
+  return { browser, ...(await openReelPage(browser, htmlFile)) };
 }
 
 async function beats(htmlFile, scriptFile) {
@@ -279,10 +282,11 @@ export function resultLook(sig, look, scriptText) {
   };
 }
 
-async function render(htmlFile, args) {
+async function render(htmlFile, args, pages) {
   const dir = path.dirname(htmlFile);
   const fps = Number(args.fps || 60);
   const sub = Number(args["motion-blur"] || 3);
+  let opened = 1;
   const started = Date.now();
   const { browser, page, s: sig, errors } = await openReel(htmlFile);
   const look = await page.evaluate(reelLook).catch(() => null);
@@ -313,18 +317,19 @@ async function render(htmlFile, args) {
     ff.stderr.on("data", (d) => (err += d));
     const closed = once(ff, "close");
     const frames = Math.round(sig.duration * fps);
-    for (let i = 0; i < frames; i++) {
-      // 招牌片沒有硬切，子格取滿一格（360 度快門）
-      for (let j = 0; j < sub; j++) {
-        await page.evaluate((t) => window.seek(t), Math.max(0, (i + (j - (sub - 1)) / sub) / fps));
-        const buf = await page.screenshot({ type: "jpeg", quality: 92 });
-        if (!ff.stdin.write(buf)) await once(ff.stdin, "drain");
-      }
-      if (i % fps === 0) process.stdout.write(`\r算圖中 ${Math.round((i / frames) * 100)}%`);
-    }
+    // 第一個分頁沿用上面讀 SIGNATURE 的那個，其他用 openReelPage 照同樣方式開
+    const extra = await Promise.all(Array.from({ length: Math.max(0, Math.min(pages, frames) - 1) }, () => openReelPage(browser, htmlFile)));
+    opened = 1 + extra.length;
+    const failed = extra.flatMap((x) => x.errors);
+    if (failed.length) throw new Error("reel.html 打不開：" + failed.join("；"));
+    // 招牌片沒有硬切，子格取滿一格（360 度快門）
+    await shootFrames({
+      pages: [page, ...extra.map((x) => x.page)], count: frames, sub, fps, stdin: ff.stdin,
+      timeAt: (i, j) => Math.max(0, (i + (j - (sub - 1)) / sub) / fps),
+    }).catch((e) => explainPipeError(e, closed, () => err));
     ff.stdin.end();
-    const [code] = await closed;
-    if (code !== 0) throw new Error("ffmpeg 失敗：\n" + err.slice(-800));
+    const [code, signal] = await closed;
+    if (code !== 0) throw ffmpegError(code, signal, err);
     process.stdout.write("\r算圖中 100%\n");
   } finally {
     await browser.close();
@@ -336,7 +341,7 @@ async function render(htmlFile, args) {
     const width = sig.width > sig.height ? 640 : 360;
     await run(["-y", "-loglevel", "error", "-i", mp4, "-vf", `fps=12,scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`, gif]);
   }
-  console.log(`完成，花了 ${((Date.now() - started) / 1000).toFixed(1)} 秒（影片 ${sig.duration} 秒、${fps}fps、每格 ${sub} 個子格）`);
+  console.log(`完成，花了 ${((Date.now() - started) / 1000).toFixed(1)} 秒（影片 ${sig.duration} 秒、${fps}fps、每格 ${sub} 個子格、${opened} 個分頁）`);
   console.log(`MP4   ${mp4}`);
   if (gif) console.log(`GIF   ${gif}（${((await stat(gif)).size / 1048576).toFixed(1)} MB）`);
   const pageFile = path.join(dir, "demo.html");
@@ -357,12 +362,12 @@ async function main() {
   const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open"]);
   const [cmd, html] = args._;
   if (!["beats", "render"].includes(cmd) || !html) {
-    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--no-gif] [--no-open]");
+    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--no-gif] [--no-open]");
     process.exit(2);
   }
   const htmlFile = path.resolve(html);
   if (cmd === "beats") await beats(htmlFile, path.resolve(args.script || path.join(path.dirname(htmlFile), "script.md")));
-  else await render(htmlFile, args);
+  else await render(htmlFile, args, pageCountOrExit(args.pages));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
