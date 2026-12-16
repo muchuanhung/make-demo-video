@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { staticProblems, signatureProblems, textProblems, parsePsnr, resultLook } from "./signature.mjs";
+import { staticProblems, signatureProblems, textProblems, parsePsnr, resultLook, clipCutProblems } from "./signature.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = "# 腳本\n\n1. 去哪吃好\n2. 宵夜吃什麼？\n3. 打開去哪吃好就知道。\n4. 1,534 個地點\n";
@@ -47,6 +47,45 @@ test("textProblems：腳本裡的字、拆開的字、數字跳動的中間值�
 test("textProblems：自己加的字擋下，列在 extra 的可以", () => {
   assert.equal(textProblems(["晨光早午餐"], SCRIPT).length, 1);
   assert.deepEqual(textProblems(["example.com"], SCRIPT, ["example.com"]), []);
+});
+
+test("clipCutProblems：clip-path 那一邊是 0、字形卻超出文字框時提醒（粗體中文字的頂端被切平）", () => {
+  // 100px 的字、line-height 1：字形上緣在框外 6px，下緣在框外 3px
+  const cut = { text: "每種資料庫都要另裝一套？", width: 1100, height: 100, inset: { top: 0, right: 0, bottom: 0, left: 0 }, ink: { top: -6, bottom: 103, left: 2, right: 1090 } };
+  const out = clipCutProblems([cut], "第 3 拍（1.30 秒）");
+  assert.equal(out.length, 1);
+  assert.match(out[0], /第 3 拍（1\.30 秒）：「每種資料庫都要另裝一套？」被 clip-path 切到字的上緣、下緣/);
+  assert.match(out[0], /padding/);
+});
+
+test("clipCutProblems：揭示中那一邊本來就在切、或字形在框內、或差不到 1px，都不提醒", () => {
+  const base = { text: "料", width: 100, height: 100, inset: { top: 0, right: 0, bottom: 0, left: 0 }, ink: { top: 4, bottom: 96, left: 2, right: 98 } };
+  assert.deepEqual(clipCutProblems([base], "x"), []);
+  assert.deepEqual(clipCutProblems([{ ...base, inset: { ...base.inset, top: 40 }, ink: { ...base.ink, top: -6 } }], "x"), []);
+  assert.deepEqual(clipCutProblems([{ ...base, ink: { ...base.ink, top: -0.6 } }], "x"), []);
+});
+
+test("clipCutProblems：左右也看；同一段字只提醒一次", () => {
+  const e = { text: "庫", width: 100, height: 140, inset: { top: 0, right: 0, bottom: 0, left: 0 }, ink: { top: 10, bottom: 130, left: -3, right: 104 } };
+  const out = clipCutProblems([e, e], "x");
+  assert.equal(out.length, 1);
+  assert.match(out[0], /左緣、右緣/);
+});
+
+test("clipCutProblems：負的 inset 往外放寬了切的邊，扣掉放寬的部分還超出 1px 才提醒，報的是扣完的數字", () => {
+  const base = { text: "/make-demo-video", width: 400, height: 50, inset: { top: -5, right: 0, bottom: -15, left: 0 }, ink: { top: -5.9, bottom: 60, left: 2, right: 398 } };
+  const out = clipCutProblems([base], "x");
+  assert.equal(out.length, 0);
+  const out2 = clipCutProblems([{ ...base, ink: { ...base.ink, top: -8 } }], "x");
+  assert.equal(out2.length, 1);
+  assert.match(out2[0], /上緣（字形超出切的邊 3\.0px）/);
+});
+
+test("clipCutProblems：傳同一個 seen 進來就跨拍去重；句子有換行也照樣比對", () => {
+  const e = { text: "素材怎麼\n變成影片？", width: 400, height: 80, inset: { top: 0, right: 0, bottom: 0, left: 0 }, ink: { top: -5, bottom: 80, left: 2, right: 398 } };
+  const seen = new Set();
+  assert.equal(clipCutProblems([e], "第 1 拍", seen).length, 1);
+  assert.equal(clipCutProblems([{ ...e, ink: { ...e.ink, top: -7 } }], "第 2 拍", seen).length, 0);
 });
 
 test("parsePsnr：讀出平均值，完全一樣是 Infinity", () => {
