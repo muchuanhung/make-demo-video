@@ -80,13 +80,18 @@ export async function orderedPool({ count, workers, window = workers * 2, run, e
   await Promise.all([emitter(), ...Array.from({ length: n }, (_, w) => worker(w))]);
 }
 
+/** 算圖進度印在同一行（render.mjs、signature.mjs 共用）。 */
+export const printProgress = (percent) => process.stdout.write(`\r算圖中 ${percent}%`);
+
 /**
- * 用 pages 這幾個分頁算 count 格、每格 sub 張子格，照順序把 JPEG 寫進 stdin（ffmpeg），並印進度。
+ * 用 pages 這幾個分頁算 count 格、每格 sub 張子格，照順序把 JPEG 寫進 stdin（ffmpeg）。
  * timeAt(i, j) 是第 i 格第 j 張子格要 seek 到的秒數；每個剪法的快門規則不同，由呼叫的人決定。
+ * onProgress(percent) 每算完一秒的畫面呼叫一次；印不印、印到哪裡由呼叫的人決定。
  * @param {{ pages: import("playwright-core").Page[], count: number, sub: number, fps: number,
- *   timeAt: (i: number, j: number) => number, stdin: import("node:stream").Writable }} opts
+ *   timeAt: (i: number, j: number) => number, stdin: import("node:stream").Writable,
+ *   onProgress?: (percent: number) => void }} opts
  */
-export async function shootFrames({ pages, count, sub, fps, timeAt, stdin }) {
+export async function shootFrames({ pages, count, sub, fps, timeAt, stdin, onProgress = () => {} }) {
   // ffmpeg 先結束時，stdin 可能晚一點才冒出 EPIPE（沒人接會讓程式整個崩掉），也可能直接被關掉、什麼錯誤都沒有。
   // 錯誤先記下來，下一次寫入前丟出；監聽一直掛著，算完之後才冒出來的錯誤由呼叫的人看 ffmpeg 結束碼回報。
   let broken = null;
@@ -113,7 +118,7 @@ export async function shootFrames({ pages, count, sub, fps, timeAt, stdin }) {
         if (broken || stdin.destroyed) throw gone();
         if (!stdin.write(shot) && !stdin.destroyed) await drained();
       }
-      if (i % fps === 0) process.stdout.write(`\r算圖中 ${Math.round((i / count) * 100)}%`);
+      if (i % fps === 0) onProgress(Math.round((i / count) * 100));
     },
   });
 }

@@ -250,42 +250,20 @@ test('面板跟著四步前進：先選剪法與設定、再寫腳本、分鏡�
   await ui.unmount()
 })
 
-test('④ 加配樂：開關打開後合成影片會請 Claude 加 --music；算過之後切換開關可以再合成一次', async ($, on) => {
+test('④ 沒有配樂開關，合成影片的訊息不帶 --music；舊指令帶 --music 算完也照常完成', async ($, on) => {
   const fs = fakeFs(on)
-  const { submitted } = engine(on, fs, { toolStdout: '算圖中 100%\n完成，花了 13.2 秒（影片 12 秒）' })
+  const { submitted } = engine(on, fs, { toolStdout: '--music 已不支援（不再加配樂），略過，照常算圖。\n算圖中 100%\n完成，花了 13.2 秒（影片 12 秒）' })
   await begin($)
   await writeBoth($, fs)
   const ui = await $.ui.mount(PANE)
 
-  // 預設不加配樂：訊息裡沒有 --music
-  expect((await ui.find({ type: 'Button', key: 'music' }))?.text).toBe('○ ♪ 加配樂')
+  expect(await ui.find({ type: 'Button', key: 'music' })).toBeFalsy()
   await ui.press({ key: 'compose' })
   expect(submitted.at(-1)).toMatch(/^合成影片：.*算圖$/)
 
-  // 打開配樂再按：訊息帶「加配樂（--music）」
-  await ui.press({ key: 'music' })
-  await ui.redraw()
-  expect((await ui.find({ type: 'Button', key: 'music' }))?.text).toBe('● ♪ 加配樂')
-  await ui.press({ key: 'compose' })
-  expect(submitted.at(-1)).toMatch(/^合成影片：.*算圖，加配樂（--music）$/)
-
-  // Claude 加 --music 算完：完成那一行標「有配樂」，合成按鈕收起來，開關還在
   await $.tool.call({ tool: 'Bash', command: 'node render.mjs --storyboard docs/demo/storyboard.json --style docs/demo/style.json --out docs/demo --music' })
   await ui.redraw()
-  expect((await ui.find({ type: 'Text', text: /demo\.mp4/ }))?.text).toContain('有配樂')
-  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: 'music' }))?.text).toBe('● ♪ 加配樂')
-
-  // 關掉配樂：可以再合成一次，訊息不帶 --music
-  await ui.press({ key: 'music' })
-  await ui.redraw()
-  await ui.press({ key: 'compose' })
-  expect(submitted.at(-1)).toMatch(/^合成影片：.*算圖$/)
-
-  // 使用者在對話裡要配樂、Claude 直接加 --music 算圖：開關跟著打開
-  await $.tool.call({ tool: 'Bash', command: 'node render.mjs --storyboard docs/demo/storyboard.json --style docs/demo/style.json --out docs/demo --music' })
-  await ui.redraw()
-  expect((await ui.find({ type: 'Button', key: 'music' }))?.text).toBe('● ♪ 加配樂')
+  expect((await ui.find({ type: 'Text', text: /demo\.mp4/ }))?.text).toContain('結果頁已打開')
   expect(await ui.find({ type: 'Button', key: 'compose' })).toBeFalsy()
   await ui.unmount()
 })
@@ -1450,8 +1428,6 @@ test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配
   // 分鏡板標題：旁白頁的秒數算圖時才照音檔算，不顯示加總出來的「0 秒」
   expect((await ui.find({ type: 'Text', text: /storyboard\.json・2 幕/ }))?.text).toContain('2 幕・長度跟著旁白')
   expect(await ui.find({ type: 'Text', text: /2 幕 0 秒/ })).toBeFalsy()
-  // 程式合成的配樂（每拍一個大鼓）會干擾旁白：口述簡報不給「加配樂」
-  expect(await ui.find({ type: 'Button', key: 'music' })).toBeFalsy()
 
   await ui.press({ key: 'narrate' })
   expect(submitted.at(-1)).toMatch(/^生成配音：使用者在面板上看過預估費用.*2 段.*narrate\.mjs --storyboard .*docs\/demo\/storyboard\.json/)

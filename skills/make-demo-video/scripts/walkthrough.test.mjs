@@ -66,7 +66,7 @@ test("expandShots：缺東西時說清楚", () => {
   assert.match(say([{ shot: "seek", image: "x.png" }]), /少了 to/);
 });
 
-test("lintShots：burst 不在拍點上時提醒（配樂的重拍會對不齊）", () => {
+test("lintShots：burst 不在拍點上時提醒（跟前後幾幕的節奏對不上）", () => {
   const board = { beat: 0.5, scenes: [{ shot: "home", image: "h.png", heading: "x", seconds: 2.7 }, { shot: "burst", image: "h.png" }] };
   const notes = lintShots(expandShots(board));
   assert.match(notes.map((n) => n.message).join(), /重拍從 2.7 秒開始，不在拍點上/);

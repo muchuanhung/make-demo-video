@@ -93,7 +93,6 @@ flowchart TD
   build --> html[demo.player.html]
   html --> render[render.mjs<br/>逐格 seek t → 截 JPEG → ffmpeg stdin]
   html --> frames[frames.mjs<br/>每幕一格縮圖＋lint.json，給面板]
-  music[soundtrack.mjs<br/>照節拍合成 WAV] --> render
   render --> mp4[demo.mp4] --> gif[demo.gif]
   render --> page[result-page.mjs<br/>demo.html 結果頁]
 ```
@@ -105,7 +104,7 @@ flowchart TD
 - **錯誤和提醒分兩層**：`loadStoryboard` 遇到錯誤會丟出例外，擋下算圖；`lintShots` 和攝影機檢查只回傳提醒，例如字停不夠久、相鄰兩幕太像。提醒交給 Claude 修，`check.mjs` 只跑這一層，不開瀏覽器，一秒內完成。
 - **動態模糊**：`--motion-blur N` 讓每格拍 N 張再用 ffmpeg 的 `tmix` 平均，但子格不跨過換幕，硬切才不會疊影。
 - **多分頁平行算圖**（`parallel.mjs`）：同一個瀏覽器開 `--pages` 個分頁（預設照 CPU 核心數，最多 8 個），第 i 格固定交給第 i % N 個分頁，算好照順序寫進 ffmpeg。截圖大多在等瀏覽器的下一次畫面更新，多開分頁能把等待疊起來。實測（1280×720，一般剪法）：只量截圖時 8 個分頁的吞吐量 Mac（M4 Pro）約 3.8 倍、GitHub Actions 4 核機器約 2.7 倍；整支算圖（含開瀏覽器與 ffmpeg）在 Mac 上 weather-board 24 秒的片從 17.5 秒變 4.1 秒、操作示範範例從 24.0 秒變 4.5 秒。固定分配是因為 Chrome 放大截圖時的點陣化會受那個分頁先前畫過哪些格影響（最多差 6/255）：分配固定，重算時這些差異不會跟著變，只剩分頁同時點陣化偶發的 1/255。一格一格算（`--pages 1`）重算時本來也偶有細微差異（weather-board 實測 PSNR 52 dB 以上），所以兩種都不保證逐格位元相同。
-- **配樂**：`soundtrack.mjs` 不用音檔，照節拍和每句的起點用程式合成，雜訊用固定種子，同一份分鏡表每次算出一樣的聲音。
+- **音軌**：只有口述簡報有（旁白），其他剪法輸出無聲 MP4。
 
 ### 口述簡報（narrated-slides）
 
@@ -124,7 +123,7 @@ flowchart TD
   words --> files[narration/雜湊.wav（每頁）<br/>narration/雜湊.json（逐句合成的句界、逐字時間）<br/>narration/sentences/雜湊.wav（每句）<br/>narration/index.json 記聲音]
   files --> attach[narration.mjs attachNarration<br/>頁長＝留白＋旁白長<br/>條列在旁白念到時出現<br/>字幕與條列：有逐字時間照它（align.mjs 對回原文），沒有時有句界照句界、再沒有照字數比例]
   sb --> attach --> load[lib.mjs loadStoryboard<br/>展開成 title、points、image 幕]
-  load --> render[render.mjs<br/>soundtrack.mjs mixNarration：旁白放到起點<br/>不加程式配樂（--music 會略過）]
+  load --> render[render.mjs<br/>mixdown.mjs mixNarration：旁白放到起點<br/>音軌只有旁白]
 ```
 
 重點：
@@ -151,14 +150,14 @@ flowchart TD
 ```mermaid
 flowchart LR
   script[script.md<br/>鎖住的文案] --> beats
-  reel[reel.html<br/>window.SIGNATURE＋seek t＋renderAudio] --> beats
+  reel[reel.html<br/>window.SIGNATURE＋seek t] --> beats
   subgraph beats[signature.mjs beats]
     s1[靜態檢查<br/>不准用 CSS animation、計時器]
     s2[每拍一張縮圖<br/>beats/beats.json・beats-sheet.png]
     s3[自動檢查<br/>畫面上的字都來自腳本<br/>關鍵句在指定時間看得到整句<br/>每拍都有動作 PSNR ≤ 50<br/>最後一格接回第一格]
   end
   beats -- 檢查通過 --> panel[面板畫逐拍分鏡板]
-  panel -- 合成影片 --> render[signature.mjs render<br/>60fps・動態模糊<br/>配樂用 renderAudio，沒寫就用 soundtrack.mjs]
+  panel -- 合成影片 --> render[signature.mjs render<br/>60fps・動態模糊・無聲]
   render --> outv[demo.mp4・demo.gif・demo.html]
 ```
 
@@ -332,7 +331,7 @@ node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-boa
 - **畫面上的字只能來自腳本**：鏡頭模板把 `heading` 原樣放上畫面；招牌片則由 `signature.mjs` 比對畫面上每段字和 `script.md`。新功能不要讓 Claude 有機會在畫面上自己編字。
 - **檢查寫成純函式**：`signatureProblems`、`lintShots`、`planCamera`、`page-actions.mjs` 都不需要瀏覽器，測試直接呼叫。新的檢查請照這個寫法。
 - **錯誤訊息要指到「哪一幕、哪個欄位、怎麼改」**：讀錯誤訊息的通常是 Claude，它要能照著修。
-- **金鑰不進 repo**：AI 語音、AI 配樂這類要金鑰的功能，一律從使用者的環境變數讀，誰用誰付費；repo 是公開的，金鑰被 commit 進來任何人都能拿去用。`node tools/check-secrets.mjs` 掃描整個 repo；`git config core.hooksPath .githooks` 啟用後，每次 commit 前會自動檢查，有金鑰就擋下。
+- **金鑰不進 repo**：AI 語音這類要金鑰的功能，一律從使用者的環境變數讀，誰用誰付費；repo 是公開的，金鑰被 commit 進來任何人都能拿去用。`node tools/check-secrets.mjs` 掃描整個 repo；`git config core.hooksPath .githooks` 啟用後，每次 commit 前會自動檢查，有金鑰就擋下。
 
 ## 已知限制
 

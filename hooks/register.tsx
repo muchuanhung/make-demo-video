@@ -46,8 +46,6 @@ const FRESH: Run = {
   isScriptEdited: false,
   renderedAt: null,
   renderSeconds: null,
-  music: false,
-  renderedMusic: null,
   note: null,
   framesAt: null,
   isFraming: false,
@@ -1068,9 +1066,6 @@ export const register: Register = on => {
         renderedAt: took ? now : x.renderedAt,
         renderSeconds: took ? Number(took[1]) : x.renderSeconds,
         isEdited: took ? false : x.isEdited,
-        // 記下這次有沒有配樂；使用者在對話裡要配樂（或拿掉）時，④ 的開關也跟著變
-        renderedMusic: took ? /--music\b/.test(command) : x.renderedMusic,
-        music: took ? /--music\b/.test(command) : x.music,
         isChosen: x.isChosen || Boolean(used),
         choice: used ? { ...x.choice, style: used } : x.choice,
       }))
@@ -1157,15 +1152,12 @@ export const register: Register = on => {
     // 標語＋操作步驟的剪法（操作示範）：腳本照步數上下限增刪，標語不能刪
     const steps = cuts.find(k => k.id === r.choice.cut)?.steps ?? null
     const hasBoard = generate ? r.beats.length > 0 : r.scenes.length > 0
-    // ④ 算過之後切換了「加配樂」：要再合成一次（招牌片一定有配樂，不看開關）
-    // 口述簡報不給配樂開關，開關的值不算數
-    const musicChanged = !generate && !r.scenes.some(s => s.narrated) && r.renderedAt !== null && r.music !== r.renderedMusic
     // ① 在使用者指定好一切、Claude 跳過面板時，寫出腳本或分鏡表也算選好了
     const done = [
       !r.isPicking && (r.isChosen || r.script.length > 0 || hasBoard),
       r.script.length > 0,
       hasBoard,
-      r.renderedAt !== null && !r.isEdited && !musicChanged,
+      r.renderedAt !== null && !r.isEdited,
     ]
     const current = done.indexOf(false)
     const setChoice = (patch: Partial<Choice>) => update($, run, x => ({ ...x, choice: { ...x.choice, ...patch } }))
@@ -1745,23 +1737,20 @@ export const register: Register = on => {
     // ④ 合成影片：確認分鏡板後才算
     // 口述簡報：旁白合成完才能合成影片（還沒估完、沒有金鑰也不行）
     const narratedBoard = !generate && r.scenes.some(s => s.narrated)
-    // 加配樂開關只給分鏡表剪法（招牌片的 signature.mjs 一定有配樂）；
-    // 口述簡報也不給，原因在 cuts/narrated-slides/cut.md 的「旁白」
-    const showMusic = hasBoard && !generate && !r.isPicking && !narratedBoard
     const voicePending = narratedBoard ? r.narration?.pending ?? null : 0
     const canCompose =
       hasBoard &&
       !r.isPicking &&
       !r.isConceptPicking &&
       voicePending === 0 &&
-      (r.renderedAt === null || r.isEdited || musicChanged)
+      (r.renderedAt === null || r.isEdited)
     const step4 = (
       <Box flexDirection="column">
         {head(
           3,
           '合成影片',
           done[3]
-            ? `${join(r.out ?? '', 'demo.mp4')}${r.renderSeconds ? `・${r.renderSeconds} 秒` : ''}${r.renderedMusic ? '・有配樂' : ''} → 結果頁已打開`
+            ? `${join(r.out ?? '', 'demo.mp4')}${r.renderSeconds ? `・${r.renderSeconds} 秒` : ''} → 結果頁已打開`
             : canCompose
               ? generate
                 ? '逐拍看過後按「合成影片」（約 1.5 分鐘）'
@@ -1839,30 +1828,20 @@ export const register: Register = on => {
             ) : null}
           </Box>
         ) : null}
-        {showMusic || canCompose ? (
+        {canCompose ? (
           <Box paddingLeft={3} gap={1}>
-            {showMusic ? (
-              <Button
-                key="music"
-                label={`${r.music ? '●' : '○'} ♪ 加配樂`}
-                variant={r.music ? 'primary' : 'secondary'}
-                onPress={() => update($, run, x => ({ ...x, music: !x.music }))}
-              />
-            ) : null}
-            {canCompose ? (
-              <Button
-                key="compose"
-                label="▶ 合成影片"
-                variant="primary"
-                onPress={() =>
-                  ask(
-                    generate
-                      ? '合成影片：逐拍分鏡板確認好了，照目前的 reel.html 算圖'
-                      : `合成影片：分鏡板確認好了，照目前的 storyboard.json、用風格 ${styleArg(r)} 算圖${r.music && !narratedBoard ? '，加配樂（--music）' : ''}`,
-                  )
-                }
-              />
-            ) : null}
+            <Button
+              key="compose"
+              label="▶ 合成影片"
+              variant="primary"
+              onPress={() =>
+                ask(
+                  generate
+                    ? '合成影片：逐拍分鏡板確認好了，照目前的 reel.html 算圖'
+                    : `合成影片：分鏡板確認好了，照目前的 storyboard.json、用風格 ${styleArg(r)} 算圖`,
+                )
+              }
+            />
           </Box>
         ) : null}
       </Box>

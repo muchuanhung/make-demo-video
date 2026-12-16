@@ -124,6 +124,24 @@ test("shootFrames：ffmpeg 結束時 stdin 被關掉、沒有錯誤事件，也�
   assert.equal(err?.code, "EPIPE");
 });
 
+test("shootFrames：進度交給 onProgress，不直接寫 stdout（node --test 用 stdout 回傳結果，混進去會解析失敗）", async () => {
+  const pages = Array.from({ length: 2 }, () => ({ evaluate: async () => {}, screenshot: async () => Buffer.alloc(8) }));
+  const sink = () => new Writable({ write(chunk, enc, cb) { cb(); } });
+  const write = process.stdout.write;
+  let wrote = 0;
+  // 測試執行器自己也會寫 stdout，只數進度那一行
+  process.stdout.write = (...a) => { if (String(a[0]).includes("算圖中")) wrote++; return write.apply(process.stdout, a); };
+  const seen = [];
+  try {
+    await shootFrames({ pages, count: 4, sub: 1, fps: 2, timeAt: () => 0, stdin: sink() });
+    await shootFrames({ pages, count: 4, sub: 1, fps: 2, timeAt: () => 0, stdin: sink(), onProgress: (p) => seen.push(p) });
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.equal(wrote, 0, "沒有傳 onProgress 時不能寫 stdout");
+  assert.deepEqual(seen, [0, 50]);
+});
+
 test("explainPipeError：EPIPE 時等 ffmpeg 結束，改丟 ffmpeg 自己的錯誤訊息", async () => {
   const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
   await assert.rejects(explainPipeError(epipe, Promise.resolve([1, null]), () => "x/demo.mp4: Is a directory\n"), /^Error: ffmpeg 失敗：\nx\/demo\.mp4: Is a directory/);

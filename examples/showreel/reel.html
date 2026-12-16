@@ -410,32 +410,6 @@ function seek(t) {
 }
 window.seek = seek;
 
-// ===== 配樂（可改音色與編曲，落點規則看 cut.md） =====
-async function renderAudio() {
-  const sr = 44100, ctx = new OfflineAudioContext(2, sr * DURATION, sr);
-  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4;
-  const master = ctx.createGain(); master.gain.value = 0.85; comp.connect(master); master.connect(ctx.destination);
-  const rand = rng(42), noise = ctx.createBuffer(1, sr * 3, sr), nd = noise.getChannelData(0);
-  for (let i = 0; i < nd.length; i++) nd[i] = rand() * 2 - 1;
-  const env = (g, t, peak, decay) => { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + decay); };
-  const kick = (t, amp = 0.95) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(165, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14); env(g, t, amp, 0.45); o.connect(g).connect(comp); o.start(t); o.stop(t + 0.5); };
-  const noiseHit = (t, type, freq, q, amp, decay) => { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise; f.type = type; f.frequency.value = freq; f.Q.value = q; env(g, t, amp, decay); s.connect(f).connect(g).connect(comp); s.start(t, (t * 0.37) % 2); s.stop(t + decay + 0.05); };
-  const hat = (t) => noiseHit(t, "highpass", 8000, 0.7, 0.12, 0.06);
-  const hit = (t, amp = 0.6) => { noiseHit(t, "bandpass", 1600, 0.6, amp, 0.35); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.3); env(g, t, amp * 0.6, 0.6); o.connect(g).connect(comp); o.start(t); o.stop(t + 0.7); };
-  const riser = (t0, t1) => { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise; s.loop = true; f.type = "bandpass"; f.Q.value = 1.2; f.frequency.setValueAtTime(300, t0); f.frequency.exponentialRampToValueAtTime(6000, t1); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.5, t1); g.gain.linearRampToValueAtTime(0, t1 + 0.02); s.connect(f).connect(g).connect(comp); s.start(t0); s.stop(t1 + 0.05); };
-  const bar = BEAT * 4, bars = DURATION / bar;
-  for (let b = 0; b < DURATION / BEAT; b++) { kick(b * BEAT); if (b * BEAT >= bar) hat(b * BEAT + BEAT / 2); }
-  for (let k = 1; k < bars; k++) hit(k * bar);                          // 每小節（換場）一記重拍
-  riser(14, 16); hit(16, 0.95);                                         // 上升音 14→16 秒，在第 9 小節（全片最強的一刻）落下
-  const buf = await ctx.startRendering(), L = buf.getChannelData(0), R = buf.getChannelData(1);
-  const pcm = new Int16Array(L.length * 2);
-  for (let i = 0; i < L.length; i++) { pcm[i * 2] = clamp(L[i], -1, 1) * 32767; pcm[i * 2 + 1] = clamp(R[i], -1, 1) * 32767; }
-  let bin = ""; const bytes = new Uint8Array(pcm.buffer);
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return { sampleRate: sr, data: btoa(bin) };
-}
-window.renderAudio = renderAudio;
-
 // 字型載入後才算圖；load() 的字串放片子裡會出現的字
 
 // 字型載入、量過字寬才排版
