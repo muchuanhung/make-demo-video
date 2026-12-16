@@ -7,9 +7,12 @@ const anchors = {
   "home.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }, { text: "寫下來，才算真的想過。", y: 0.62 }],
   "home-dark.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }],
   "project.png": [{ text: "曉行 Dawnline", y: 0.03 }, { text: "技術", y: 0.46 }, { text: "相關作品", y: 0.75 }],
-  // #55 的情況：同一段字在頁首分頁與功能段落各出現一次
-  "dup.png": [{ text: "AI assistant", y: 0.062 }, { text: "贊助", y: 0.2 }, { text: "Main features", y: 0.6 }, { text: "AI assistant drafts SQL for you", y: 0.647 }, { text: "AI assistant", y: 0.649 }],
+  // 同一段字出現好幾次的情況：同一段字在頁首分頁與功能段落各出現一次
+  "dup.png": [{ text: "AI assistant", y: 0.062 }, { text: "贊助", y: 0.2 }, { text: "Main features", y: 0.6 }, { text: "AI assistant drafts SQL for you", y: 0.647 }, { text: "AI assistant", y: 0.649 }, { text: "頁尾聯絡我們", y: 0.9 }],
+  // 切換後的截圖比較短，同一段字的位置不一樣
+  "dup-after.png": [{ text: "AI assistant", y: 0.03 }, { text: "Main features", y: 0.3 }, { text: "AI assistant", y: 0.35 }],
 };
+const round3 = (x) => Math.round(x * 1000) / 1000;
 const board = (scenes, extra = {}) => ({ beat: 0.4, scenes, ...extra });
 const expand = (scenes, extra) => expandShots(board(scenes, extra), { anchorsOf: (img) => anchors[img] || null });
 
@@ -180,7 +183,7 @@ test("anchorMatches：只列跟最符合的那個同一級的錨點（完全相�
   assert.deepEqual(anchorMatches(list, "Installer size and memory use").map((a) => a.y), [0.41]);
 });
 
-test("重複的錨點（#55）：to 有好幾個符合時，從 from 往下找；沒寫 from 也沒銜接時捲到最上面並提醒", () => {
+test("重複的錨點：to 有好幾個符合時，從 from 往下找；沒寫 from 也沒銜接時捲到最上面並提醒", () => {
   const withFrom = expand([
     { shot: "hook", heading: "開場" },
     { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", from: "Main features", to: "AI assistant" },
@@ -196,11 +199,11 @@ test("重複的錨點（#55）：to 有好幾個符合時，從 from 往下找�
   const w = lintShots(bare).filter((x) => /個地方符合/.test(x.message));
   assert.equal(w.length, 1, JSON.stringify(lintShots(bare)));
   assert.equal(w[0].row, 1);
-  assert.match(w[0].message, /第 2 幕：「AI assistant」在 dup\.png 有 2 個地方符合（0\.062、0\.649）/);
+  assert.match(w[0].message, /第 2 幕：to「AI assistant」在 dup\.png 有 2 個地方符合（0\.062、0\.649），會捲到 0\.062；/);
   assert.match(w[0].message, /from/);
 });
 
-test("重複的錨點（#55）：上一句也在這張截圖上時，從上一句的位置往下找", () => {
+test("重複的錨點：上一句也在這張截圖上時，從上一句的位置往下找", () => {
   const { scenes, rows } = expand([
     { shot: "hook", heading: "Main features" },
     { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", to: "AI assistant" },
@@ -208,6 +211,40 @@ test("重複的錨點（#55）：上一句也在這張截圖上時，從上一�
   assert.equal(scenes[1].scroll[0].a, 0.6);
   assert.equal(scenes[1].scroll.at(-1).a, 0.649);
   assert.deepEqual(lintShots({ rows, beat: 0.4 }).filter((w) => /個地方符合/.test(w.message)), []);
+});
+
+test("findAnchor：重複的字都在起點上面時挑起點上面最近的（往回捲最少）；包含那一級也照位置挑，不比字長", () => {
+  assert.equal(findAnchor(anchors["dup.png"], "AI assistant", { below: 0.7 }).y, 0.649);
+  const list = [{ text: "Easy setup wizard tool", y: 0.2 }, { text: "Quick setup guide", y: 0.5 }, { text: "Setup now", y: 0.8 }];
+  assert.equal(findAnchor(list, "setup", { below: 0.3 }).y, 0.5);
+});
+
+test("重複的錨點：都在起點上面時提醒會往回捲；沒有起點時提醒寫出實際捲到哪；from 重複時另外說", () => {
+  const up = expand([
+    { shot: "hook", heading: "開場" },
+    { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", from: "頁尾聯絡我們", to: "AI assistant" },
+  ]);
+  assert.equal(up.scenes[1].scroll.at(-1).a, 0.649);
+  assert.ok(lintShots(up).some((w) => /都在起點 0\.9 上面，手機會往回捲到 0\.649/.test(w.message)), JSON.stringify(lintShots(up)));
+
+  const list = { "setup.png": [{ text: "Easy setup wizard tool", y: 0.2 }, { text: "Setup now", y: 0.8 }] };
+  const bare = expandShots(board([{ shot: "hook", heading: "開場" }, { shot: "feature", heading: "一鍵設定", image: "setup.png", to: "setup" }]), { anchorsOf: (img) => list[img] || null });
+  assert.ok(lintShots(bare).some((w) => /會捲到 0\.8；/.test(w.message)), JSON.stringify(lintShots(bare)));
+
+  const dupFrom = expand([
+    { shot: "hook", heading: "開場" },
+    { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", from: "AI assistant", to: "頁尾聯絡我們" },
+  ]);
+  assert.ok(lintShots(dupFrom).some((w) => /from「AI assistant」/.test(w.message)), JSON.stringify(lintShots(dupFrom)));
+});
+
+test("重複的錨點：狀態切換後的截圖用它自己的 from 位置往下找", () => {
+  const { scenes } = expand([
+    { shot: "hook", heading: "開場" },
+    { shot: "toggle", heading: "切換深淺色", image: "dup.png", after: "dup-after.png", from: "Main features", to: "AI assistant" },
+  ]);
+  assert.equal(scenes[1].scroll[0].a, 0.649);
+  assert.equal(scenes[2].scroll[0].a, round3(0.35 + 0.012));
 });
 
 test("作品卡：寫了 align: center 就帶給 player（卡片與字整組置中），沒寫就不帶", () => {
