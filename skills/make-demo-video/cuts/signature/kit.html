@@ -15,7 +15,8 @@
   html, body { margin: 0; background: #000; }
   #stage { position: relative; overflow: hidden; font-family: "Noto Sans TC", "PingFang TC", sans-serif; }
   .abs { position: absolute; left: 0; top: 0; }
-  .t { position: absolute; left: 0; top: 0; white-space: nowrap; line-height: 1; font-weight: 900; letter-spacing: -0.02em; }
+  /* 粗體中文字形會超出 line-height 1 的框；clip-path 照框切，留白讓框比字大（置中用 translate(-50%,-50%)，上下對稱不會移位） */
+  .t { position: absolute; left: 0; top: 0; white-space: nowrap; line-height: 1; padding: 0.22em 0.08em; font-weight: 900; letter-spacing: -0.02em; }
 </style>
 </head>
 <body>

@@ -154,7 +154,7 @@ flowchart LR
   subgraph beats[signature.mjs beats]
     s1[靜態檢查<br/>不准用 CSS animation、計時器]
     s2[每拍一張縮圖<br/>beats/beats.json・beats-sheet.png]
-    s3[自動檢查<br/>畫面上的字都來自腳本<br/>關鍵句在指定時間看得到整句<br/>每拍都有動作 PSNR ≤ 50<br/>最後一格接回第一格]
+    s3[自動檢查<br/>畫面上的字都來自腳本<br/>關鍵句在指定時間看得到整句<br/>每拍都有動作 PSNR ≤ 50<br/>clip-path 沒切到字形<br/>最後一格接回第一格]
   end
   beats -- 檢查通過 --> panel[面板畫逐拍分鏡板]
   panel -- 合成影片 --> render[signature.mjs render<br/>60fps・動態模糊・無聲]

@@ -99,6 +99,74 @@ function visibleTexts() {
   return out;
 }
 
+// 有 clip-path: inset() 的文字元素：量字形實際的範圍（canvas measureText），跟文字框、剪裁的邊比。
+// clip-path 照文字框（border box）切，inset 是 0 也只留框內；line-height 1 的粗體中文字形會超出框，頂端就被切平。
+// 回傳元素自己的座標（不含 transform），交給 clipCutProblems 判斷
+function clippedGlyphs() {
+  const stage = document.getElementById("stage");
+  const ctx = document.createElement("canvas").getContext("2d");
+  const px = (v, whole) => (String(v).endsWith("%") ? (parseFloat(v) / 100) * whole : parseFloat(v) || 0);
+  const out = [];
+  for (const e of stage.querySelectorAll("*")) {
+    const cs = getComputedStyle(e);
+    const m = /^inset\(([^)]*)\)/.exec(cs.clipPath);
+    const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("");
+    if (!m || !own.trim() || Number(cs.opacity) < 0.05) continue;
+    // 自己或外層 display:none、visibility:hidden、opacity:0 時畫面上沒有字，量了會誤報（display:none 的框是 0×0）
+    if (cs.visibility === "hidden" || !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) continue;
+    const W = e.offsetWidth, H = e.offsetHeight;
+    if (!W || !H) continue;
+    const v = m[1].split(/\s+round\s+/)[0].trim().split(/\s+/);
+    const [t, r = t, b = t, l = r] = v;
+    const inset = { top: px(t, H), right: px(r, W), bottom: px(b, H), left: px(l, W) };
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+    const lines = e.innerText.split("\n");
+    const padTop = parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth);
+    const padLeft = parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth);
+    const ink = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    lines.forEach((line, i) => {
+      const mm = ctx.measureText(line || " ");
+      const fa = mm.fontBoundingBoxAscent, fd = mm.fontBoundingBoxDescent;
+      const lh = cs.lineHeight === "normal" ? fa + fd : parseFloat(cs.lineHeight);
+      const base = padTop + i * lh + (lh - (fa + fd)) / 2 + fa;
+      ink.top = Math.min(ink.top, base - mm.actualBoundingBoxAscent);
+      ink.bottom = Math.max(ink.bottom, base + mm.actualBoundingBoxDescent);
+      // 左右只在靠左排的字算得準（置中、靠右要知道每行的位移）
+      if (/^(start|left)$/.test(cs.textAlign)) {
+        ink.left = Math.min(ink.left, padLeft - mm.actualBoundingBoxLeft);
+        ink.right = Math.max(ink.right, padLeft + mm.actualBoundingBoxRight);
+      }
+    });
+    out.push({ text: own.trim().slice(0, 20), width: W, height: H, inset, ink });
+  }
+  return out;
+}
+
+/**
+ * clippedGlyphs 量到的文字：clip-path 那一邊沒有往內切（inset ≤ 0.5px，不是正在揭示），字形卻超出切的邊 1px 以上，就是被切到字。
+ * 負的 inset 把切的邊往外放寬，要扣掉。同一段字只提醒一次；各拍傳同一個 seen 進來就跨拍去重。
+ */
+export function clipCutProblems(items, where, seen = new Set()) {
+  const out = [];
+  const names = { top: "上緣", bottom: "下緣", left: "左緣", right: "右緣" };
+  for (const it of items) {
+    const over = {
+      top: -it.ink.top,
+      bottom: it.ink.bottom - it.height,
+      left: -it.ink.left,
+      right: it.ink.right - it.width,
+    };
+    for (const k of Object.keys(over)) over[k] += Math.min(it.inset[k], 0);
+    const sides = Object.keys(names).filter((k) => it.inset[k] <= 0.5 && over[k] > 1);
+    if (!sides.length || seen.has(it.text)) continue;
+    seen.add(it.text);
+    const most = Math.max(...sides.map((k) => over[k]));
+    out.push(`${where}：「${it.text}」被 clip-path 切到字的${sides.map((k) => names[k]).join("、")}（字形超出切的邊 ${most.toFixed(1)}px）；clip-path 照文字框切，文字框要比字大：用骨架的 .t（已有 padding），或自己加 padding: 0.22em 0.08em（照字寬排版的字只加上下 padding: 0.22em 0）`);
+  }
+  return out;
+}
+
 // 位置、尺寸、路徑算成 NaN 時瀏覽器會默默忽略那個值，元素就卡在左上角；在設定的當下記下來
 function watchBadValues() {
   window.__bad = [];
@@ -180,12 +248,16 @@ async function beats(htmlFile, scriptFile) {
     await mkdir(beatDir, { recursive: true });
     const count = Math.round(sig.duration / sig.beat);
     const seen = [];
+    // 同一段字在好幾拍都被切到時只報第一次
+    const cut = [];
+    const cutSeen = new Set();
     const rows = [];
     for (let k = 0; k < count; k++) {
       const at = k * sig.beat;
       // 縮圖取在拍子的 60% 處（動作大多已經落定）
       await labeled(at + sig.beat * 0.6, `${k + 1}・${at.toFixed(1)}s`, path.join(beatDir, `b${String(k).padStart(2, "0")}.png`));
       seen.push(...(await page.evaluate(visibleTexts)));
+      cut.push(...clipCutProblems(await page.evaluate(clippedGlyphs), `第 ${k + 1} 拍（${(at + sig.beat * 0.6).toFixed(2)} 秒）`, cutSeen));
       // 每拍都要有動作：拍頭與拍尾不能一模一樣
       const a = path.join(tmp, "a.png"), b = path.join(tmp, "b.png");
       await shot(at + 0.02, a);
@@ -205,6 +277,7 @@ async function beats(htmlFile, scriptFile) {
       }
     }
     problems.push(...textProblems(seen, scriptText, sig.extra || []));
+    problems.push(...cut);
     for (const b of await page.evaluate(() => window.__bad)) {
       const where = b.t == null ? "載入時" : `第 ${Math.floor(b.t / sig.beat) + 1} 拍（${b.t.toFixed(2)} 秒）`;
       problems.push(`${where}：${b.where} 算成「${b.value}」，瀏覽器會忽略這個值、元素跑到左上角；檢查算式有沒有少傳參數`);

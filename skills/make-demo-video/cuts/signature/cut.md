@@ -42,7 +42,7 @@
 ## 做法
 
 1. 複製 `<skill>/cuts/signature/kit.html` 成 `<out>/reel.html`，只改 `SIGNATURE`、「元素」、`seek` 三段；工具函式（`eo`、`spring`、`circle`/`roundRect`/`mix` 變形、`actor` 自動動態模糊）照用。尺寸：9:16 是 720×1280、16:9 是 1280×720、1:1 是 1080×1080。
-2. 一套字型（要有繁中字），最多三個顏色加黑白，顏色取自素材；一種鏡頭語言（例如只有垂直移動與前後傾）。
+2. 一套字型（要有繁中字），最多三個顏色加黑白，顏色取自素材；一種鏡頭語言（例如只有垂直移動與前後傾）。字一律用骨架的 `text()`（`.t` 已上下左右留白）：粗體中文字形會超出 `line-height: 1` 的框，`clip-path` 照框切，自己做的字元素要用 `clip-path` 進場時也要加 `padding: 0.22em 0.08em`；照字寬（`offsetWidth`）排版的字只加上下 `padding: 0.22em 0`（用骨架的 `.t` 時把它改成這個值），免得字寬多出 0.16em。
 3. 每一格都只由 t 決定：`seek(t)` 每次把每個元素的樣式重算一遍。不用 CSS 動畫、transition、計時器、`Math.random`（用 `rng(seed)`）。
 4. 緩動只用指數（`eo`、`ei`、`eio`）與不回彈的彈簧（`spring`）；快速移動用 `actor` 讓模糊跟著速度與方向。
 5. **禁止**：粒子爆炸、光暈、鏡頭光斑、畫面晃動、RGB 分離、交叉淡化、通用漸層、彈跳緩動、看起來像模板的東西。
@@ -53,7 +53,7 @@
 node <skill>/scripts/signature.mjs beats <out>/reel.html
 ```
 
-會檢查：沒有 CSS 動畫與計時器、`SIGNATURE` 齊全、畫面上的字都在 script.md、關鍵句停夠且從 from 到 to 都整句看得到、每拍都有動作、位置或路徑沒有算成 NaN、最後一格等於第一格；並在 `<out>/beats/` 存每拍一張縮圖、`<out>/beats-sheet.png` 一張總表。
+會檢查：沒有 CSS 動畫與計時器、`SIGNATURE` 齊全、畫面上的字都在 script.md、關鍵句停夠且從 from 到 to 都整句看得到、每拍都有動作、位置或路徑沒有算成 NaN、用 `clip-path` 進場的字沒有被切到（字形超出文字框）、最後一格等於第一格；並在 `<out>/beats/` 存每拍一張縮圖、`<out>/beats-sheet.png` 一張總表。
 
 1. 檢查沒過先自己修，過了再**自己看一次 beats-sheet.png**：太擠、重疊、壓到邊、看不清楚的拍子先修。
 2. 給使用者看逐拍縮圖：有面板時面板會自己讀 `beats/beats.json` 畫逐拍分鏡板，使用者在某一拍按 ✎ 會送來「改第 N 拍（t 秒）：…」；沒有面板時在對話裡給 beats-sheet.png（每格左上角有拍號與秒數），問要改哪幾拍。**只改那幾拍的程式**，不動其他拍；改完重跑 `beats`。
