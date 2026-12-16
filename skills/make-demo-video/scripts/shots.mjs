@@ -87,22 +87,46 @@ export function parseProgress(value) {
 // 比對用：拿掉空白、標點、**粗體** 記號，英文轉小寫。
 const norm = (text) => String(text ?? "").replace(/\*\*/g, "").replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
 
+// 錨點跟這段字有多符合：完全相同 > 錨點包含這段字 > 這段字包含錨點（錨點越長越好）；0 是不符合
+function matchScore(anchorText, needle) {
+  const hay = norm(anchorText);
+  if (hay.length < 2) return 0;
+  return hay === needle ? 3e6 : hay.includes(needle) ? 2e6 - hay.length : needle.includes(hay) ? 1e6 + hay.length : 0;
+}
+
+// 比對分三級：3 完全相同、2 錨點包含這段字、1 這段字包含錨點（只對到片段）
+const tier = (score) => Math.floor(score / 1e6);
+
 /**
- * 在截圖的錨點裡找一段字，找不到回傳 null。比對（忽略空白、標點）的優先順序：
- * 完全相同 > 錨點包含這段字 > 這段字包含錨點（錨點越長越好）；同分取最上面的。
+ * 截圖上跟最符合的那個同一級的錨點，由上往下排；超過一個就是同一段字出現好幾次（#55）。
+ * 比較弱的比對（例如只對到這段字裡的一個詞）不算重複。
  */
-export function findAnchor(anchors, text) {
+export function anchorMatches(anchors, text) {
+  const needle = norm(text);
+  if (!anchors || needle.length < 2) return [];
+  const scored = anchors.map((a) => ({ a, t: tier(matchScore(a.text, needle)) })).filter((x) => x.t > 0);
+  const top = Math.max(0, ...scored.map((x) => x.t));
+  return scored.filter((x) => x.t === top).map((x) => x.a).sort((p, q) => p.y - q.y);
+}
+
+/**
+ * 在截圖的錨點裡找一段字，找不到回傳 null。比對忽略空白、標點，最符合的優先（見 matchScore），同分取最上面的。
+ * 給了 below（0–1 的位置）時，同一段字出現好幾次就挑那個位置以下的（手機往下捲會先碰到的）；
+ * 只在跟最符合的同一級裡挑，下面都沒有才用整頁最符合的。
+ */
+export function findAnchor(anchors, text, { below } = {}) {
   const needle = norm(text);
   if (!anchors || needle.length < 2) return null;
-  let best = null;
-  for (const a of anchors) {
-    const hay = norm(a.text);
-    if (hay.length < 2) continue;
-    const score = hay === needle ? 3e6 : hay.includes(needle) ? 2e6 - hay.length : needle.includes(hay) ? 1e6 + hay.length : 0;
-    if (!score) continue;
-    if (!best || score > best.score || (score === best.score && a.y < best.a.y)) best = { score, a };
-  }
-  return best?.a ?? null;
+  const pick = (list) => {
+    let best = null;
+    for (const a of list) {
+      const score = matchScore(a.text, needle);
+      if (!score) continue;
+      if (!best || score > best.score || (score === best.score && a.y < best.a.y)) best = { score, a };
+    }
+    return best?.a ?? null;
+  };
+  return (below != null && pick(anchorMatches(anchors, text).filter((a) => a.y >= below))) || pick(anchors);
 }
 
 const round = (x) => Math.round(x * 1000) / 1000;
@@ -207,17 +231,24 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
     const anchors = s.image ? anchorsOf(s.image) : null;
 
     // 錨點：寫了 to／from 就一定要找得到，找不到時列出截圖裡有的字，方便改。
-    const resolve = (text, img = s.image, list = anchors) => {
+    // below 是手機從哪裡開始捲（from 或上一句停的位置）：同一段字出現好幾次時，從那裡往下找；
+    // 沒有 below 又符合好幾個時捲到最上面那個，並記下來給 lintShots 提醒（#55）。
+    const anchorNotes = [];
+    const resolve = (text, img = s.image, list = anchors, below = null) => {
       if (text == null) return null;
       if (!list) {
         problems.push(`${where}：「${text}」要對到截圖 ${img} 的錨點，但沒有錨點檔（用 capture.mjs --full 重新截圖會一起產生 .json）`);
         return null;
       }
-      const hit = findAnchor(list, text);
+      const hit = findAnchor(list, text, { below });
       if (!hit) {
         const have = list.slice(0, 12).map((a) => a.text).join("、");
         problems.push(`${where}：在 ${img} 裡找不到「${text}」。截圖裡有：${have}`);
         return null;
+      }
+      const all = anchorMatches(list, text);
+      if (below == null && all.length > 1) {
+        anchorNotes.push(`「${text}」在 ${img} 有 ${all.length} 個地方符合（${all.map((a) => a.y).join("、")}），會捲到最上面那個；寫 from 指定從哪段字往下找，或換一段只出現一次的字`);
       }
       return { a: hit.y };
     };
@@ -275,8 +306,9 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
     } else if (s.shot === "toggle") {
       // 一句話、兩個畫面：切換前停 40%，斜切到切換後（字已經在畫面上，不重新進場）。
       // 狀態切換要讓人看到「同一個畫面變了」：不自動銜接上一句，沒寫 to 就停在頁面頂端。
-      const pos = resolve(s.to) || (s.from ? matchStart : null) || top;
-      const afterPos = s.to ? resolve(s.to, s.after, anchorsOf(s.after)) || pos : pos;
+      const below = s.from ? matchStart?.a : null;
+      const pos = resolve(s.to, s.image, anchors, below) || (s.from ? matchStart : null) || top;
+      const afterPos = s.to ? resolve(s.to, s.after, anchorsOf(s.after), below) || pos : pos;
       const a = round(seconds * 0.4);
       // 前後兩半都慢慢往下捲，而且斜切那一刻兩張圖停在同一個位置，看起來是同一個畫面變了色。
       out = [
@@ -284,7 +316,7 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
         { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...nudge(afterPos, 0.012) }, { at: 1, ...nudge(afterPos, 0.04) }] },
       ];
     } else {
-      const to = resolve(s.to);
+      const to = resolve(s.to, s.image, anchors, matchStart?.a);
       let keys;
       if (s.shot === "intro") {
         const from = matchStart || top;
@@ -316,6 +348,7 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
       endAt: lastKey ? lastKey.a ?? lastKey.y ?? null : null,
       phone: PHONE_SHOTS.has(s.shot), linked, fullIn: textFullIn(out[0], fx, transition), narrated: def.narrated, items: s.items?.length,
       units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || []),
+      ...(anchorNotes.length ? { anchorNotes } : {}),
     });
     start = round(start + seconds);
   });
@@ -336,6 +369,7 @@ export function lintShots({ rows, beat }) {
   for (const r of rows) if (limited(r)) layoutCount[r.shot] = (layoutCount[r.shot] ?? 0) + 1;
   const seenLayout = {};
   rows.forEach((r, i) => {
+    for (const note of r.anchorNotes || []) say(i, `${name(i)}：${note}`);
     // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒）；它的檢查在 camera.mjs。
     // 只檢查 burst 的第一刀有沒有落在拍點上：burst 從拍點開始，才跟前後幾幕的節奏一致
     // 口述簡報：一頁的長度跟著旁白走，不套快節奏的規則；只看條列不要太多
