@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 分鏡表 ＋ 風格 → MP4、GIF、結果頁。
-// 用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]
+// 用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]
 import { readFile, writeFile, mkdir, stat, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -9,15 +9,16 @@ import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
 import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile } from "./lib.mjs";
 import { resultPage, loadCredit } from "./result-page.mjs";
-import { soundtrack, toWav, musicPlan, mixNarration, SAMPLE_RATE } from "./soundtrack.mjs";
+import { toWav, mixNarration, SAMPLE_RATE } from "./mixdown.mjs";
 import { readWav } from "./tts.mjs";
-import { shootFrames, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
+import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 
 const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open", "music"]);
 if (!args.storyboard || !args.style) {
-  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--music] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]");
+  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--pages 8] [--no-gif] [--no-open]");
   process.exit(2);
 }
+if (args.music) console.log("--music 已不支援（不再加配樂），略過，照常算圖。");
 
 const started = Date.now();
 const fps = Number(args.fps || 30);
@@ -55,6 +56,7 @@ async function main() {
 
   const browser = await launchBrowser();
   let opened = 0;
+  let wav = null;
   const mp4 = path.join(outDir, `${name}.mp4`);
   try {
     const frames = Math.round(board.duration * fps);
@@ -67,19 +69,12 @@ async function main() {
     }));
     opened = workers.length;
 
-    // 配樂與旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg
+    // 口述簡報的旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg；其他剪法輸出無聲影片
     const narrated = board.narration?.length > 0;
-    // 口述簡報不加程式配樂，原因在 cuts/narrated-slides/cut.md 的「旁白」（等 #10 的 AI 配樂）
-    const music = args.music && !narrated;
-    if (args.music && narrated) console.log("口述簡報不加程式合成的配樂（鼓聲會干擾旁白），只放旁白。");
-    const wav = music || narrated ? path.join(outDir, `${name}.music.wav`) : null;
+    wav = narrated ? path.join(outDir, `${name}.narration.wav`) : null;
     if (wav) {
-      let samples = music ? soundtrack(musicPlan(board)) : null;
-      if (narrated) {
-        const clips = await Promise.all(board.narration.map(async (c) => ({ at: c.at, ...readWav(await readFile(c.file)) })));
-        samples = mixNarration({ duration: board.duration, clips, music: samples });
-      }
-      await writeFile(wav, toWav(samples, SAMPLE_RATE));
+      const clips = await Promise.all(board.narration.map(async (c) => ({ at: c.at, ...readWav(await readFile(c.file)) })));
+      await writeFile(wav, toWav(mixNarration({ duration: board.duration, clips }), SAMPLE_RATE));
     }
     const ffmpeg = spawn(ffmpegPath, [
       "-y", "-loglevel", "error",
@@ -101,15 +96,16 @@ async function main() {
     const sceneStart = (t) => cuts.findLast((c) => c <= t + 1e-6) ?? 0;
     // 子格往前取半格（像 180 度快門），模糊拖在動作後面
     await shootFrames({
-      pages: workers, count: frames, sub, fps, stdin: ffmpeg.stdin,
+      pages: workers, count: frames, sub, fps, stdin: ffmpeg.stdin, onProgress: printProgress,
       timeAt: (i, j) => Math.max(sceneStart(i / fps), i / fps - (0.5 * (sub - 1 - j)) / sub / fps),
     }).catch((err) => explainPipeError(err, closed, () => ffmpegErr));
     ffmpeg.stdin.end();
     const [code, signal] = await closed;
-    if (wav) await rm(wav, { force: true });
     if (code !== 0) throw ffmpegError(code, signal, ffmpegErr);
-    process.stdout.write("\r算圖中 100%\n");
+    printProgress(100);
+    process.stdout.write("\n");
   } finally {
+    if (wav) await rm(wav, { force: true });
     await browser.close();
   }
 

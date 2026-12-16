@@ -47,7 +47,7 @@ export function expandWalk(s, { seconds, beat, prev, row, say }) {
 
     case "burst": {
       if (s.images?.length) {
-        // 配樂的重拍：幾個結果各一拍硬切（全片唯一的硬切），每張推近到自己的 to
+        // 重拍：幾個結果各一拍硬切（全片唯一一段連續硬切），每張推近到自己的 to
         if (s.images.length < 2) say("images 至少要 2 張（建議 3 張）；只有一張時拿掉 images、改寫 image，會變成一記推近重拍");
         const each = r(seconds / s.images.length);
         return s.images.map((im, i) => ({

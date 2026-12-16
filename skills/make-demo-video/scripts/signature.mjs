@@ -14,8 +14,7 @@ import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
 import { parseArgs, launchBrowser, openFile } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
-import { soundtrack, toWav, SAMPLE_RATE } from "./soundtrack.mjs";
-import { shootFrames, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
+import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 
 // ---------- 檢查（純函式，測試直接呼叫） ----------
 
@@ -291,27 +290,14 @@ async function render(htmlFile, args, pages) {
   const { browser, page, s: sig, errors } = await openReel(htmlFile);
   const look = await page.evaluate(reelLook).catch(() => null);
   const mp4 = path.join(dir, "demo.mp4");
-  const wav = path.join(dir, "demo.music.wav");
   try {
     if (errors.length || !sig) throw new Error("reel.html 打不開：" + (errors.join("；") || "沒有 window.SIGNATURE"));
-    // 配樂：頁面有 renderAudio 就用頁面寫的；沒有就照節拍用 soundtrack.mjs 合成（每小節一記重拍）
-    const hasAudio = await page.evaluate(() => typeof window.renderAudio === "function");
-    if (hasAudio) {
-      const audio = await page.evaluate(() => window.renderAudio());
-      const pcm = Buffer.from(audio.data, "base64");
-      const samples = new Float32Array(pcm.length / 4);
-      for (let i = 0; i < samples.length; i++) samples[i] = pcm.readInt16LE(i * 4) / 32767;
-      await writeFile(wav, toWav(samples, audio.sampleRate));
-    } else {
-      const bar = sig.beat * 4, starts = [];
-      for (let t = 0; t < sig.duration - 1e-6; t += bar) starts.push(Math.round(t * 1000) / 1000);
-      await writeFile(wav, toWav(soundtrack({ duration: sig.duration, beat: sig.beat, starts }), SAMPLE_RATE));
-    }
+    if (await page.evaluate(() => typeof window.renderAudio === "function")) console.log("reel.html 的 renderAudio 已不使用（不再加配樂），輸出無聲影片。");
     const ff = spawn(ffmpegPath, [
       "-y", "-loglevel", "error",
-      "-f", "image2pipe", "-framerate", String(fps * sub), "-c:v", "mjpeg", "-i", "-", "-i", wav,
+      "-f", "image2pipe", "-framerate", String(fps * sub), "-c:v", "mjpeg", "-i", "-",
       ...(sub > 1 ? ["-vf", `tmix=frames=${sub},select='eq(mod(n\\,${sub})\\,${sub - 1})',setpts=N/(${fps}*TB)`, "-r", String(fps)] : []),
-      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", mp4,
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart", mp4,
     ], { stdio: ["pipe", "ignore", "pipe"] });
     let err = "";
     ff.stderr.on("data", (d) => (err += d));
@@ -324,16 +310,16 @@ async function render(htmlFile, args, pages) {
     if (failed.length) throw new Error("reel.html 打不開：" + failed.join("；"));
     // 招牌片沒有硬切，子格取滿一格（360 度快門）
     await shootFrames({
-      pages: [page, ...extra.map((x) => x.page)], count: frames, sub, fps, stdin: ff.stdin,
+      pages: [page, ...extra.map((x) => x.page)], count: frames, sub, fps, stdin: ff.stdin, onProgress: printProgress,
       timeAt: (i, j) => Math.max(0, (i + (j - (sub - 1)) / sub) / fps),
     }).catch((e) => explainPipeError(e, closed, () => err));
     ff.stdin.end();
     const [code, signal] = await closed;
     if (code !== 0) throw ffmpegError(code, signal, err);
-    process.stdout.write("\r算圖中 100%\n");
+    printProgress(100);
+    process.stdout.write("\n");
   } finally {
     await browser.close();
-    await rm(wav, { force: true });
   }
   let gif = null;
   if (!args["no-gif"]) {

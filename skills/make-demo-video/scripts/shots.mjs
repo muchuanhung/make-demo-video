@@ -337,7 +337,7 @@ export function lintShots({ rows, beat }) {
   const seenLayout = {};
   rows.forEach((r, i) => {
     // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒）；它的檢查在 camera.mjs。
-    // 只檢查 burst 有沒有落在拍點上：配樂的 drop 落在它的第一拍，不在拍點上就跟大鼓對不齊
+    // 只檢查 burst 的第一刀有沒有落在拍點上：burst 從拍點開始，才跟前後幾幕的節奏一致
     // 口述簡報：一頁的長度跟著旁白走，不套快節奏的規則；只看條列不要太多
     if (r.narrated) {
       const label = SHOTS[r.shot]?.label;
@@ -356,7 +356,7 @@ export function lintShots({ rows, beat }) {
     if (r.walk) {
       const k = r.start / beat;
       if (r.shot === "burst" && Math.abs(k - Math.round(k)) > 1e-3) {
-        say(i, `${name(i)}：重拍從 ${r.start} 秒開始，不在拍點上（一拍 ${beat} 秒），配樂的重拍會對不齊；前面幾幕改用 beats 而不是 seconds`);
+        say(i, `${name(i)}：重拍從 ${r.start} 秒開始，不在拍點上（一拍 ${beat} 秒），跟前後幾幕的節奏對不上；前面幾幕改用 beats 而不是 seconds`);
       }
       return;
     }
