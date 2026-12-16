@@ -1,12 +1,14 @@
 // 鏡頭模板展開與自動檢查的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandShots, lintShots, findAnchor, readingUnits, holdNeeded, timelineNode } from "./shots.mjs";
+import { expandShots, lintShots, findAnchor, anchorMatches, readingUnits, holdNeeded, timelineNode } from "./shots.mjs";
 
 const anchors = {
   "home.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }, { text: "寫下來，才算真的想過。", y: 0.62 }],
   "home-dark.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }],
   "project.png": [{ text: "曉行 Dawnline", y: 0.03 }, { text: "技術", y: 0.46 }, { text: "相關作品", y: 0.75 }],
+  // #55 的情況：同一段字在頁首分頁與功能段落各出現一次
+  "dup.png": [{ text: "AI assistant", y: 0.062 }, { text: "贊助", y: 0.2 }, { text: "Main features", y: 0.6 }, { text: "AI assistant drafts SQL for you", y: 0.647 }, { text: "AI assistant", y: 0.649 }],
 };
 const board = (scenes, extra = {}) => ({ beat: 0.4, scenes, ...extra });
 const expand = (scenes, extra) => expandShots(board(scenes, extra), { anchorsOf: (img) => anchors[img] || null });
@@ -160,6 +162,52 @@ test("findAnchor：完全相同優先，其次是錨點包含整句，最後才�
   assert.equal(findAnchor(list, "日出與日落").y, 0.3);
   assert.equal(findAnchor(list, "日出與日落與紫外線").y, 0.5);
   assert.equal(findAnchor(list, "看日出").y, 0.1);
+});
+
+test("findAnchor：給了 below 就挑那個位置以下最近、最符合的；下面都沒有才退回整頁最符合的", () => {
+  const list = anchors["dup.png"];
+  assert.equal(findAnchor(list, "AI assistant").y, 0.062);
+  assert.equal(findAnchor(list, "AI assistant", { below: 0.6 }).y, 0.649);
+  assert.equal(findAnchor(list, "贊助", { below: 0.6 }).y, 0.2);
+  // 下面只有比較弱的比對（錨點只是這段字的一部分）時，不拿它換掉上面完全相同的那個
+  const weak = [{ text: "One-click setup", y: 0.3 }, { text: "Setup", y: 0.8 }];
+  assert.equal(findAnchor(weak, "One-click setup", { below: 0.5 }).y, 0.3);
+});
+
+test("anchorMatches：只列跟最符合的那個同一級的錨點（完全相同、包含、被包含），片段不算重複", () => {
+  assert.deepEqual(anchorMatches(anchors["dup.png"], "AI assistant").map((a) => a.y), [0.062, 0.649]);
+  const list = [{ text: "Installer size and memory use", y: 0.41 }, { text: "Installer", y: 0.45 }, { text: "memory", y: 0.48 }];
+  assert.deepEqual(anchorMatches(list, "Installer size and memory use").map((a) => a.y), [0.41]);
+});
+
+test("重複的錨點（#55）：to 有好幾個符合時，從 from 往下找；沒寫 from 也沒銜接時捲到最上面並提醒", () => {
+  const withFrom = expand([
+    { shot: "hook", heading: "開場" },
+    { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", from: "Main features", to: "AI assistant" },
+  ]);
+  assert.equal(withFrom.scenes[1].scroll.at(-1).a, 0.649);
+  assert.deepEqual(lintShots(withFrom).filter((w) => /個地方符合/.test(w.message)), []);
+
+  const bare = expand([
+    { shot: "hook", heading: "開場" },
+    { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", to: "AI assistant" },
+  ]);
+  assert.equal(bare.scenes[1].scroll.at(-1).a, 0.062);
+  const w = lintShots(bare).filter((x) => /個地方符合/.test(x.message));
+  assert.equal(w.length, 1, JSON.stringify(lintShots(bare)));
+  assert.equal(w[0].row, 1);
+  assert.match(w[0].message, /第 2 幕：「AI assistant」在 dup\.png 有 2 個地方符合（0\.062、0\.649）/);
+  assert.match(w[0].message, /from/);
+});
+
+test("重複的錨點（#55）：上一句也在這張截圖上時，從上一句的位置往下找", () => {
+  const { scenes, rows } = expand([
+    { shot: "hook", heading: "Main features" },
+    { shot: "feature", heading: "AI 幫你起草 SQL", image: "dup.png", to: "AI assistant" },
+  ]);
+  assert.equal(scenes[1].scroll[0].a, 0.6);
+  assert.equal(scenes[1].scroll.at(-1).a, 0.649);
+  assert.deepEqual(lintShots({ rows, beat: 0.4 }).filter((w) => /個地方符合/.test(w.message)), []);
 });
 
 test("作品卡：寫了 align: center 就帶給 player（卡片與字整組置中），沒寫就不帶", () => {
