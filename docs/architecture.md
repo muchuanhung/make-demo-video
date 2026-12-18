@@ -168,9 +168,10 @@ flowchart LR
 `result-page.mjs` 產生 `demo.html`，兩條管線算完都會呼叫它：
 
 - 顏色、字型、圓角取自這支影片的風格；招牌片沒有 `style.json`，由 `signature.mjs` 的 `resultLook` 從 `reel.html` 讀到的配色與字型組出一份風格，標題取腳本第一句。卡片上的灰字和重點色上的字一律經過 `readableMuted`、`readableOnAccent`，對比不到 4.5 時自動換成看得清楚的顏色（深底招牌片也看得到字）。
-- 版面：直式影片是左影片右介紹，橫式和 1:1 是影片全寬、下載卡片排在下面。
+- 版面：直式影片是左影片右介紹。橫式和 1:1 是影片全寬，下面寬螢幕左邊放 QR 卡、右邊兩張下載卡上下排，QR 圖跟著放大；手機上排成一欄，QR 卡在下載卡上面；兩種 QR 都沒有時下載卡占滿整排。
 - 分鏡表有 `url` 時放一張 QR 卡片；角落的「用 make-demo-video 做的」出處卡由 `loadCredit` 讀 `.claude-plugin/plugin.json` 的 `repository` 產生，影片本身就指向這個 repo 時不重複放，不是以 plugin 形式安裝時不放。
 - 從本機（`file://`）打開時瀏覽器不理會 `<a download>`，所以頁面裡的小段 script 把下載按鈕改成直接開本機影片；放到網站上時照舊下載。
+- 介面文字中英兩套：中文寫在內容裡、英文放在 `data-en`（`aria-label` 的英文放 `data-en-label`）。頁面打開時看瀏覽器偏好的第一個語言，不是中文就換成英文，網址加 `?lang=en`／`?lang=zh` 可以指定。影片標題不翻；風格說明是第 ① 步寫的中文，英文介面整段藏起來（`data-zh-only`）；英文介面的風格名稱用風格的 `id`。
 
 ## 共同的合約：每一格是 t 的純函式
 

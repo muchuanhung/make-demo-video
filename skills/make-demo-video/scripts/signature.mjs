@@ -343,7 +343,7 @@ export function resultLook(sig, look, scriptText) {
       title: first || "demo",
       url: site ? (/^https?:/.test(site.trim()) ? site.trim() : "https://" + site.trim()) : undefined,
       duration: sig.duration, width: sig.width, height: sig.height, portrait: sig.height > sig.width,
-      raw: [], count: `${Math.round(sig.duration / sig.beat)} 拍`,
+      raw: [], beatCount: Math.round(sig.duration / sig.beat),
     },
     style: {
       id: "signature", name: "招牌片", description: sig.concept,

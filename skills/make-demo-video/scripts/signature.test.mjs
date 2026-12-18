@@ -100,7 +100,7 @@ test("resultLook：結果頁標題是腳本第一句、網址取 extra、顏色�
   const { board, style } = resultLook(sig, look, "# 腳本\n1. KINU TABI\n2. 第一次穿和服？\n");
   assert.equal(board.title, "KINU TABI");
   assert.equal(board.url, "https://kinutabi.jp");
-  assert.equal(board.count, "30 拍");
+  assert.equal(board.beatCount, 30);
   assert.equal(board.portrait, true);
   assert.equal(style.colors.bg, "#F2EEE4");
   assert.equal(style.colors.text, "#23392F");
