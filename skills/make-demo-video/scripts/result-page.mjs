@@ -1,5 +1,5 @@
 // 結果頁 demo.html：顏色、字型、圓角都取自這支影片的風格檔，換風格重出時結果頁跟著換。
-// 直式（9:16）影片窄，左影片右介紹；橫式和 1:1 影片寬，影片全寬、下載卡片排在下面。
+// 直式（9:16）影片窄，左影片右介紹；橫式和 1:1 影片寬，影片全寬、下面放卡片。
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import QRCode from "qrcode";
@@ -80,6 +80,26 @@ if (location.protocol === "file:") {
 }
 `;
 
+// 介面文字中英兩套：中文寫在內容裡，英文放在 data-en（aria-label 的英文放 data-en-label）。
+// 頁面打開時看瀏覽器偏好的第一個語言，不是中文就換成英文；網址加 ?lang=en 或 ?lang=zh 可以指定。
+// 影片標題不翻；風格說明是第 ① 步寫的中文，英文介面整段藏起來（data-zh-only）。
+const tr = (zh, en) => `<span data-en="${escapeHtml(en)}">${escapeHtml(zh)}</span>`;
+const trLabel = (zh, en) => `aria-label="${escapeHtml(zh)}" data-en-label="${escapeHtml(en)}"`;
+const qrLabel = (url) => trLabel(`${bare(url)} 的 QR code`, `QR code for ${bare(url)}`);
+
+const SWITCH_LANG = `
+(function () {
+  var asked = new URLSearchParams(location.search).get("lang");
+  var first = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+  var lang = asked || first;
+  if (!lang || /^zh\\b/i.test(lang)) return;
+  document.documentElement.lang = "en";
+  document.querySelectorAll("[data-en]").forEach(function (el) { el.textContent = el.getAttribute("data-en"); });
+  document.querySelectorAll("[data-en-label]").forEach(function (el) { el.setAttribute("aria-label", el.getAttribute("data-en-label")); });
+  document.querySelectorAll("[data-zh-only]").forEach(function (el) { el.hidden = true; });
+})();
+`;
+
 // files：{ mp4, mp4Bytes?, gif?, gifBytes?, gifWidth?, qrSvg?, credit? }（credit 由 loadCredit 產生）
 export function resultPage(board, style, files) {
   const c = style.colors;
@@ -87,28 +107,33 @@ export function resultPage(board, style, files) {
   const onAccent = readableOnAccent(c);
   const r = style.radius;
   const title = escapeHtml(board.title || "demo");
+  // 風格的 name 多半是中文，英文介面改用 id
+  const styleName = style.name || style.id;
+  const styleNameEn = style.id || style.name;
   const href = safeHref(board.url);
-  const meta = [escapeHtml(style.name || style.id), `${board.duration.toFixed(0)} 秒`, board.count ?? `${board.raw.length} 幕`, `${board.width}×${board.height}`].join(" · ");
+  const secs = board.duration.toFixed(0);
+  const count = board.beatCount != null ? tr(`${board.beatCount} 拍`, `${board.beatCount} beats`) : tr(`${board.raw.length} 幕`, `${board.raw.length} scenes`);
+  const facts = [tr(`${secs} 秒`, `${secs} s`), count, `${board.width}×${board.height}`].join(" · ");
   const sizeOf = (bytes) => (bytes ? ` · ${mb(bytes)}` : "");
 
   // 出處卡片：左邊是 repo 的 QR code（手機掃了就到 repo），右邊兩行字和點星按鈕：誰做的、請喜歡的人點 Star（skill 開源後用來讓更多人看到）。
   // 有出處時它取代「用手機掃描開啟」的網站 QR 卡；沒有出處（影片介紹的就是這個 repo、或不是以 plugin 安裝）時照舊放網站的 QR。
   const creditQr = files.credit?.qrSvg
-    ? `<div class="qr" role="img" aria-label="${escapeHtml(bare(files.credit.url))} 的 QR code">${files.credit.qrSvg}</div>`
+    ? `<div class="qr" role="img" ${qrLabel(files.credit.url)}>${files.credit.qrSvg}</div>`
     : "";
   const credit = files.credit
     ? `<section class="card credit" aria-label="make-demo-video">
       ${creditQr}<div class="credit-text">
-      <span>用 <b>make-demo-video</b> 做的</span>
-      <span>有用的話點個星，我會很開心，讓下一個需要的人也找得到</span>
-      <a class="btn star" href="${safeHref(files.credit.url)}">⭐ GitHub 點星</a>
+      <span>${tr("用", "Made with")} <b>make-demo-video</b>${tr(" 做的", "")}</span>
+      ${tr("有用的話點個星，我會很開心，讓下一個需要的人也找得到", "If it helped, a star would make my day and help the next person find it")}
+      <a class="btn star" href="${safeHref(files.credit.url)}">${tr("⭐ GitHub 點星", "⭐ Star on GitHub")}</a>
       </div>
     </section>`
     : "";
   const video = `<video src="${escapeHtml(files.mp4)}" autoplay loop muted playsinline controls></video>`;
   const qrLink = (label) =>
     files.qrSvg && href
-      ? `<div class="qr-row"><div class="qr" role="img" aria-label="${escapeHtml(bare(board.url))} 的 QR code">${files.qrSvg}</div><div class="stack"><span class="muted">${label}</span><a class="strong" href="${href}">${escapeHtml(bare(board.url))} ↗</a></div></div>`
+      ? `<div class="qr-row"><div class="qr" role="img" ${qrLabel(board.url)}>${files.qrSvg}</div><div class="stack"><span class="muted">${label}</span><a class="strong" href="${href}">${escapeHtml(bare(board.url))} ↗</a></div></div>`
       : "";
 
   const body = board.portrait ? portraitBody() : landscapeBody();
@@ -123,42 +148,46 @@ export function resultPage(board, style, files) {
   <div class="player">${video}</div>
   <div class="info">
     <div class="stack gap-10">
-      <span class="muted">Demo 影片 · ${meta.split(" · ").slice(1).join(" · ")}</span>
+      <span class="muted">${tr("Demo 影片", "Demo video")} · ${facts}</span>
       <h1>${title}</h1>
       <div class="buttons">
-        <a class="btn primary" href="${escapeHtml(files.mp4)}" download>下載 MP4${sizeOf(files.mp4Bytes)}</a>
-        ${files.gif ? `<a class="btn" href="${escapeHtml(files.gif)}" download>下載 GIF${sizeOf(files.gifBytes)}</a>` : ""}
+        <a class="btn primary" href="${escapeHtml(files.mp4)}" download>${tr(`下載 MP4${sizeOf(files.mp4Bytes)}`, `Download MP4${sizeOf(files.mp4Bytes)}`)}</a>
+        ${files.gif ? `<a class="btn" href="${escapeHtml(files.gif)}" download>${tr(`下載 GIF${sizeOf(files.gifBytes)}`, `Download GIF${sizeOf(files.gifBytes)}`)}</a>` : ""}
       </div>
     </div>
-    <section class="card stack gap-12" aria-label="風格">
-      <div class="spread"><b class="lg">風格：${escapeHtml(style.name || style.id)}</b><span class="muted sm">${escapeHtml(font)} · 圓角 ${r}</span></div>
-      ${style.description ? `<p>${escapeHtml(style.description)}</p>` : ""}
+    <section class="card stack gap-12" ${trLabel("風格", "Style")}>
+      <div class="spread"><b class="lg">${tr(`風格：${styleName}`, `Style: ${styleNameEn}`)}</b><span class="muted sm">${escapeHtml(font)} · ${tr(`圓角 ${r}`, `radius ${r}`)}</span></div>
+      ${style.description ? `<p data-zh-only>${escapeHtml(style.description)}</p>` : ""}
       <div class="swatches">${swatches}</div>
     </section>
-    ${credit || (files.qrSvg && href ? `<section class="card">${qrLink("用手機掃描開啟")}</section>` : "")}
+    ${credit || (files.qrSvg && href ? `<section class="card">${qrLink(tr("用手機掃描開啟", "Scan to open on your phone"))}</section>` : "")}
   </div>
 </main>`;
   }
 
   function landscapeBody() {
+    const siteQr = qrLink(tr("影片裡介紹的網站", "The site in this video"));
+    // 寬螢幕左邊 QR 卡、右邊下載卡；手機上照原始碼順序排，QR 卡在最上面
+    const side = credit || (siteQr && `<section class="card site">${siteQr}</section>`);
     return `<main class="landscape">
   <header class="stack center">
-    <span class="muted">影片做好了</span>
+    <span class="muted">${tr("影片做好了", "Your video is ready")}</span>
     <h1>${title}</h1>
-    <span class="muted">${meta}</span>
+    <span class="muted">${tr(styleName, styleNameEn)} · ${facts}</span>
   </header>
   <div class="player">${video}</div>
-  <div class="downloads">
+  <div class="lower${side ? " has-side" : ""}">
+  ${side}<div class="downloads">
     <section class="card stack gap-12">
-      <div class="stack"><b class="lg">MP4 影片</b><span class="muted sm">${[files.mp4Bytes && mb(files.mp4Bytes), `${board.width}×${board.height}`, "適合社群、簡報、網站"].filter(Boolean).join(" · ")}</span></div>
-      <a class="btn primary" href="${escapeHtml(files.mp4)}" download>下載 ${escapeHtml(files.mp4)}</a>
+      <div class="stack"><b class="lg">${tr("MP4 影片", "MP4 video")}</b><span class="muted sm">${[files.mp4Bytes && mb(files.mp4Bytes), `${board.width}×${board.height}`, tr("適合社群、簡報、網站", "For social posts, slides and websites")].filter(Boolean).join(" · ")}</span></div>
+      <a class="btn primary" href="${escapeHtml(files.mp4)}" download>${tr(`下載 ${files.mp4}`, `Download ${files.mp4}`)}</a>
     </section>
     ${files.gif ? `<section class="card stack gap-12">
-      <div class="stack"><b class="lg">GIF 動圖</b><span class="muted sm">${[files.gifBytes && mb(files.gifBytes), files.gifWidth && `${files.gifWidth} 寬`, "放進 README 會自動播放"].filter(Boolean).join(" · ")}</span></div>
-      <a class="btn" href="${escapeHtml(files.gif)}" download>下載 ${escapeHtml(files.gif)}</a>
+      <div class="stack"><b class="lg">${tr("GIF 動圖", "GIF animation")}</b><span class="muted sm">${[files.gifBytes && mb(files.gifBytes), files.gifWidth && tr(`${files.gifWidth} 寬`, `${files.gifWidth} px wide`), tr("放進 README 會自動播放", "Autoplays in a README")].filter(Boolean).join(" · ")}</span></div>
+      <a class="btn" href="${escapeHtml(files.gif)}" download>${tr(`下載 ${files.gif}`, `Download ${files.gif}`)}</a>
     </section>` : ""}
   </div>
-  ${credit || qrLink("影片裡介紹的網站") ? `<div class="bottom">${credit || qrLink("影片裡介紹的網站")}</div>` : ""}
+  </div>
 </main>`;
   }
 
@@ -210,13 +239,18 @@ ${style.fontUrl ? `<link rel="stylesheet" href="${safeHref(style.fontUrl)}">` : 
   main.landscape { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
   .landscape h1 { font-size: clamp(22px, 4vw, 28px); }
   .landscape video { max-height: 80vh; }
-  .downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-  .bottom { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between; padding-top: 16px; border-top: 1px solid var(--border); }
-  .bottom .qr { width: 64px; padding: 5px; }
+  .lower { display: grid; gap: 12px; }
+  .downloads { display: flex; flex-direction: column; gap: 12px; }
+  .site { display: flex; align-items: center; }
+  @media (min-width: 768px) {
+    .lower.has-side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .lower > .card .qr { width: clamp(140px, 18vw, 180px); padding: 12px; }
+  }
 </style>
 </head>
 <body>
 ${body}
 <script>${LOCAL_DOWNLOAD}</script>
+<script>${SWITCH_LANG}</script>
 </body></html>`;
 }
