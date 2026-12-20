@@ -477,6 +477,7 @@ body[data-portrait] .scene.is-stat .num { font-size: 7.5rem; }
 body[data-align="left"] .scene.is-stat .num { font-size: 11rem; }
 body[data-portrait][data-align="left"] .scene.is-stat .num { font-size: 8.5rem; }
 body[data-align="left"] .scene.is-stat h2 { font-size: 3rem; font-weight: 900; }
+.scene.is-stat .sub { margin-top: 0.8rem; }
 
 /* page：網頁截圖鋪滿畫面，攝影機用 transform 移動（player.js 的 applyPage） */
 .scene.is-page { padding: 0; overflow: hidden; background: var(--bg); }

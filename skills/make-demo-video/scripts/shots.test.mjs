@@ -300,6 +300,21 @@ test("stat：說明用 \\n 分成幾行時，每行間隔也算進完整出現�
   assert.match(left(many), /只停/);
 });
 
+test("stat：sub 帶給播放器，排在說明最後一行之後出現，完整出現時間和閱讀量都算進去", () => {
+  const withSub = expand([{ shot: "stat", value: "96.3%", heading: "一\n二\n三", sub: "vs grep-and-read" }]);
+  const noSub = expand([{ shot: "stat", value: "96.3%", heading: "一\n二\n三" }]);
+  assert.equal(withSub.scenes[0].sub, "vs grep-and-read");
+  // 有 sub 時算到 sub 出完（說明最後一行進場後再 TIMING.stat.subGap＋subDur），比數字跳完晚
+  assert.equal(withSub.rows[0].fullIn, 1.25);
+  assert.equal(noSub.rows[0].fullIn, 1);
+  // sub 是輔助說明，跟小標一樣算進 extraUnits
+  assert.equal(withSub.rows[0].extraUnits, 2);
+  assert.equal(noSub.rows[0].extraUnits, 0);
+  // sub 太長時，提醒要說得出是副標太多，修法才做得到
+  const long = expand([{ shot: "stat", value: "96.3%", heading: "個地點", sub: "一二三四五六七八九十一二三四五六七八九十" }]);
+  assert.match(lintShots(long).map((w) => w.message).join(), /小標、標籤、副標 20 個）.*刪掉小標、標籤或副標/);
+});
+
 test("phoneScale：寫了就帶給播放器（只作用在那一幕），沒寫就不帶", () => {
   const { scenes } = expand([
     { shot: "feature", heading: "曉行 Dawnline", image: "project.png", phoneScale: 0.85 },
@@ -331,7 +346,7 @@ test("停留時間照字數算：字多的標題停不夠時，提醒要加幾�
 
 test("一幕只講一件事：標題太長、或標題加小標與標籤總共超過 16 個字就提醒；名字加技術標籤這種短的不算", () => {
   const dense = expand([{ shot: "feature", kicker: "AI STYLING", heading: "上傳照片，\n**先 AI 試穿**", tags: ["上傳照片", "腰帶", "情侶", "收藏"], image: "home.png", to: "x", beats: 8 }]);
-  assert.match(lintShots(dense).map((w) => w.message).join(), /這一幕字太多（標題 8 個字，小標、標籤 12 個）/);
+  assert.match(lintShots(dense).map((w) => w.message).join(), /這一幕字太多（標題 8 個字，小標、標籤、副標 12 個）/);
   const long = expand([{ shot: "hook", heading: "第一次穿和服也可以很從容的旅程體驗開始" }]);
   assert.match(lintShots(long).map((w) => w.message).join(), /標題 19 個字，快節奏一眼讀不完/);
   const named = expand([{ shot: "feature", kicker: "01 / AI・2026", heading: "曉行 Dawnline", tags: ["GPX", "Next.js", "TypeScript", "Strava API", "Weather"], image: "home.png", to: "x" }]);

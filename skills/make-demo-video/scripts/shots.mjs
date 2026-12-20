@@ -20,8 +20,8 @@ export const TIMING = {
   animDelay: { zoom: 0.18, blur: 0.12 }, // 這兩種轉場先讓前一幕走，新一幕的動畫晚一點開始
   readable: 0.5, // 標題完整出現後至少要停的秒數（字少時）
   readPerUnit: 0.06, // 字多時：每個字（英文、數字一個詞算一個）完整出現後要停的秒數，12 字約 0.72 秒（參考影片 9 字停 0.56 秒）
-  extraWeight: 0.5, // 小標、標籤、膠囊是輔助資訊，閱讀量算一半
-  stat: { numAt: 0.1, count: 0.9, labelAt: 0.35 }, // stat：數字從 numAt 開始跳、跳 count 秒；說明那行 labelAt 進場
+  extraWeight: 0.5, // 小標、標籤、膠囊（stat 還有副標 sub）是輔助資訊，閱讀量算一半
+  stat: { numAt: 0.1, count: 0.9, labelAt: 0.35, subGap: 0.2, subDur: 0.4 }, // stat：數字從 numAt 開始跳、跳 count 秒；說明那行 labelAt 進場；sub 在說明最後一行之後 subGap 秒進場、進場 subDur 秒
 };
 
 export const SHOTS = {
@@ -167,7 +167,9 @@ function textFullIn(scene, fx, transition) {
   let at;
   if (scene.kind === "stat") {
     const t = TIMING.stat;
-    return delay + Math.max(t.numAt + t.count, t.labelAt + (lineCount(scene.heading) - 1) * TIMING.lineGap + (TIMING.headDur[fx] ?? 0.4));
+    const lastLine = t.labelAt + (lineCount(scene.heading) - 1) * TIMING.lineGap;
+    const subDone = scene.sub ? lastLine + t.subGap + t.subDur : 0;
+    return delay + Math.max(t.numAt + t.count, lastLine + (TIMING.headDur[fx] ?? 0.4), subDone);
   }
   if (scene.kind === "title" || scene.kind === "outro") at = TIMING.copyAt.title;
   else {
@@ -355,7 +357,7 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
       start, seconds, shot: s.shot, heading: s.heading, image: s.image, layout, tone,
       endAt: lastKey ? lastKey.a ?? lastKey.y ?? null : null,
       phone: PHONE_SHOTS.has(s.shot), linked, fullIn: textFullIn(out[0], fx, transition), narrated: def.narrated, items: s.items?.length,
-      units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || []),
+      units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || [], s.shot === "stat" ? s.sub : null), // stat 的 sub 在說明下面、要讀完才切走，算輔助資訊；其他鏡頭的 sub 還沒算進來
       ...(anchorNotes.length ? { anchorNotes } : {}),
     });
     start = round(start + seconds);
@@ -404,20 +406,20 @@ export function lintShots({ rows, beat }) {
     }
     const prev = rows[i - 1];
     if (r.fullIn != null) {
-      // 停多久照字數算：字越多停越久；小標、標籤算一半
+      // 停多久照字數算：字越多停越久；小標、標籤、副標算一半
       const left = round(r.seconds - r.fullIn);
       const units = (r.units ?? 0) + (r.extraUnits ?? 0) * TIMING.extraWeight;
       const need = holdNeeded(units);
       if (left < need - 1e-6) {
         const add = Math.max(1, Math.ceil((need - left) / beat - 1e-6));
-        const what = r.extraUnits ? `${r.units} 個字加上小標、標籤` : `${r.units} 個字`;
+        const what = r.extraUnits ? `${r.units} 個字加上小標、標籤、副標` : `${r.units} 個字`;
         say(i, `${name(i)}：標題完整出現後只停 ${Math.max(0, left).toFixed(2)} 秒，${units > TIMING.readable / TIMING.readPerUnit ? `${what}要停 ${need.toFixed(2)} 秒才讀得完` : `至少要 ${need} 秒`}；加 ${add} 拍（beats +${add}）或刪字`);
       }
     }
     // 一幕只講一件事：字太多就算停得夠久，快節奏也消化不了
     if (r.shot && r.shot !== "outro") {
       if (r.units > 16) say(i, `${name(i)}：標題 ${r.units} 個字，快節奏一眼讀不完；縮到 12 字以內，或拆成兩幕`);
-      else if (r.units + r.extraUnits > 16) say(i, `${name(i)}：這一幕字太多（標題 ${r.units} 個字，小標、標籤 ${r.extraUnits} 個），一幕只講一件事；刪掉小標或標籤，或拆成兩幕`);
+      else if (r.units + r.extraUnits > 16) say(i, `${name(i)}：這一幕字太多（標題 ${r.units} 個字，小標、標籤、副標 ${r.extraUnits} 個），一幕只講一件事；刪掉小標、標籤或副標，或拆成兩幕`);
     }
     // 單頁網站用同一張長圖、捲到不同段落是正常的；捲到的位置也差不多時才算重複
     if (r.phone && prev?.phone && r.image === prev.image && r.layout === prev.layout && (r.endAt == null || prev.endAt == null || Math.abs(r.endAt - prev.endAt) < 0.08)) {
