@@ -291,6 +291,15 @@ test("stat：數字跳完（0.1＋0.9 秒）後要停夠 0.5 秒，3 拍太短�
   assert.equal(lintShots(ok).filter((w) => w.row === 0).length, 0);
 });
 
+test("stat：說明用 \\n 分成幾行時，每行間隔也算進完整出現的時間", () => {
+  // 說明到第 4 行才會比數字晚出完
+  const many = expand([{ shot: "stat", value: "1,534", heading: "一\n二\n三\n四\n五\n六\n七", beats: 4 }]);
+  const one = expand([{ shot: "stat", value: "1,534", heading: "一二三四五六七", beats: 4 }]);
+  const left = (r) => lintShots(r).map((w) => w.message).join();
+  assert.equal(left(one), "");
+  assert.match(left(many), /只停/);
+});
+
 test("phoneScale：寫了就帶給播放器（只作用在那一幕），沒寫就不帶", () => {
   const { scenes } = expand([
     { shot: "feature", heading: "曉行 Dawnline", image: "project.png", phoneScale: 0.85 },

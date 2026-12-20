@@ -167,7 +167,7 @@ function textFullIn(scene, fx, transition) {
   let at;
   if (scene.kind === "stat") {
     const t = TIMING.stat;
-    return delay + Math.max(t.numAt + t.count, t.labelAt + (TIMING.headDur[fx] ?? 0.4));
+    return delay + Math.max(t.numAt + t.count, t.labelAt + (lineCount(scene.heading) - 1) * TIMING.lineGap + (TIMING.headDur[fx] ?? 0.4));
   }
   if (scene.kind === "title" || scene.kind === "outro") at = TIMING.copyAt.title;
   else {
