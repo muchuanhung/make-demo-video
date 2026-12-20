@@ -311,8 +311,8 @@ body[data-caption="highlight"] .scene[data-tone="accent"] .caption span { backgr
 /* 重點字的畫法：box 是色塊（預設），ink 只換字色 */
 body[data-mark="ink"] mark { background: none; color: var(--mark); padding: 0; border-radius: 0; }
 
-/* 標題用換行分成幾行時，一行一行出來 */
-h1 .ln { display: block; }
+/* 標題用換行分成幾行時，一行一行出來（.ln 只有 player.js 的 heading() 會產生） */
+.ln { display: block; }
 /* zoom、flash 轉場後的閃白（player.js 設定 --flash） */
 .scene::after { content: ""; position: absolute; inset: 0; z-index: 9; background: #fff; opacity: var(--flash, 0); pointer-events: none; }
 
