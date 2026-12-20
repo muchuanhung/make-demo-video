@@ -172,6 +172,9 @@
       anims.push({ kind: "rule", n: rule, at: 0.1, dur: 0.9 });
       node.append(rule);
       node.append(heading("h2", scene.heading, 0.35));
+      // sub：說明最後一行之後 0.2 秒進場（比較基準、資料來源這類小字）
+      const lastLine = 0.35 + (String(scene.heading).split("\n").length - 1) * 0.15;
+      if (scene.sub) node.append(enter(rich(el("div", "sub"), scene.sub), lastLine + 0.2));
     } else if (kind === "phone" || kind === "card") {
       node.classList.add("split", "is-" + kind, "lay-" + (kind === "phone" ? scene.layout || "right" : "right"));
       // 作品卡寫了 align: "center"：卡片與字整組放在畫面正中央，字也置中。
