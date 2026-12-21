@@ -66,7 +66,7 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 面板在 VS Code 的 Claude 聊天面板，以及支援 kitty graphics 的終端機（Ghostty、kitty）顯示縮圖；沒有面板的環境（例如 `claude -p`）會改用對話框問同樣的問題。
 
-影片預設輸出 720p（1280×720，直式 720×1280）。要放社群、簡報或全螢幕播放時，跟 Claude 說要 1080p：它會在分鏡表寫 `"size": 1080`（之後重出也照這個），或在 `render.mjs`、`signature.mjs render` 加 `--size 1080`。版面不變，只提高像素密度，所以 MP4 約大 1.5–1.7 倍、算圖約多花 2–3 倍時間；GIF 一樣是 640 寬。
+影片預設輸出 720p（1280×720，直式 720×1280）。要放社群、簡報或全螢幕播放時，跟 Claude 說要 1080p：它會在分鏡表寫 `"size": 1080`（之後重出也照這個），或在 `render.mjs`、`signature.mjs render` 加 `--size 1080`。版面不變，只提高像素密度；MP4 會變大、算圖會變慢（實測見 [docs/architecture.md](docs/architecture.md)），GIF 一樣是 640 寬。
 
 ### 用它做的影片
 

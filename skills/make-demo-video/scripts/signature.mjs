@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit } from "./lib.mjs";
+import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit, layoutSizeProblem } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, removeGifSource } from "./encode.mjs";
@@ -39,6 +39,10 @@ export function signatureProblems(sig, scriptText) {
   const out = [];
   for (const key of ["width", "height", "duration", "beat"]) if (!(sig[key] > 0)) out.push(`SIGNATURE.${key} 要是正數`);
   if (!sig.concept || /（一行概念）/.test(sig.concept)) out.push("SIGNATURE.concept 還沒寫");
+  if (sig.width > 0 && sig.height > 0) {
+    const size = layoutSizeProblem(sig, "SIGNATURE 的寬高");
+    if (size) out.push(size);
+  }
   if (out.length) return out;
   const bars = sig.duration / (sig.beat * 4);
   if (Math.abs(bars * 2 - Math.round(bars * 2)) > 1e-6) out.push(`duration ${sig.duration} 秒不是半小節的整數倍（一小節 ${sig.beat * 4} 秒）`);
@@ -374,6 +378,8 @@ async function render(htmlFile, args, pages, colors, size) {
   const format = frameFormat(Boolean(gif));
   try {
     if (errors.length || !sig) throw new Error("reel.html 打不開：" + (errors.join("；") || "沒有 window.SIGNATURE"));
+    const badSize = layoutSizeProblem(sig, "SIGNATURE 的寬高");
+    if (badSize) throw new Error(badSize);
     // 像素密度要在開分頁時給：要出 1080p 時，照 SIGNATURE 的尺寸算好倍數再重開一次
     out = outputSize(size, sig);
     if (out.scale !== 1) {

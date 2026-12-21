@@ -24,6 +24,11 @@ test("staticProblems：擋下 CSS 動畫、計時器、亂數、時鐘", () => {
   assert.equal(staticProblems("t = Date.now()").length, 1);
 });
 
+test("signatureProblems：寬高要是 1280×720、720×1280、1080×1080 其中一種（1080p 才不會算出奇數寬）", () => {
+  for (const [width, height] of [[1280, 720], [720, 1280], [1080, 1080]]) assert.deepEqual(signatureProblems(sig({ width, height }), SCRIPT), []);
+  for (const [width, height] of [[1280, 718], [1200, 700], [640, 360]]) assert.match(signatureProblems(sig({ width, height }), SCRIPT).join(), /SIGNATURE 的寬高要是 1280×720、720×1280、1080×1080 其中一種/);
+});
+
 test("signatureProblems：設定正確時沒有問題", () => {
   assert.deepEqual(signatureProblems(sig(), SCRIPT), []);
 });

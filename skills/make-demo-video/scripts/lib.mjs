@@ -20,7 +20,13 @@ export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "
 export const TONES = ["base", "invert", "accent"];
 export const TRANSITIONS = ["cut", "fade", "slide", "blur", "wipe", "push", "zoom", "flash", "iris", "pan"];
 export const LAYOUTS = ["right", "left", "big"];
-const SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
+export const SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
+
+/** 版面尺寸要是 SIZES 的其中一組（招牌片自己寫寬高，不檢查的話 1080p 會算出奇數寬、或默默變成別的尺寸）。 */
+export function layoutSizeProblem({ width, height }, label = "尺寸") {
+  if (Object.values(SIZES).some(([w, h]) => w === width && h === height)) return null;
+  return `${label}要是 ${Object.values(SIZES).map(([w, h]) => `${w}×${h}`).join("、")} 其中一種，現在是 ${width}×${height}`;
+}
 
 /**
  * 輸出解析度：命令列的 --size 優先，其次分鏡表最上層的 size，都沒寫是 720。
@@ -28,10 +34,10 @@ const SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
  * 16:9 變 1920×1080、9:16 變 1080×1920；1:1 本來就是 1080×1080，兩種都一樣。
  * @returns {{ size: number, scale: number, width: number, height: number }} width、height 是輸出的像素
  */
-export function outputSize(arg, frame, boardSize) {
+export function outputSize(arg, frame, boardSize, label = "size") {
   const raw = arg ?? boardSize ?? 720;
   const size = Number(raw);
-  if (raw === "" || ![720, 1080].includes(size)) throw new Error(`size 只能是 720 或 1080（影片短邊幾個像素），現在是「${raw}」`);
+  if (raw === "" || ![720, 1080].includes(size)) throw new Error(`${label} 只能是 720 或 1080（影片短邊幾個像素），現在是「${raw}」`);
   const scale = Math.max(1, size / Math.min(frame.width, frame.height));
   return { size, scale, width: Math.round(frame.width * scale), height: Math.round(frame.height * scale) };
 }
@@ -40,9 +46,9 @@ export function outputSize(arg, frame, boardSize) {
 export function sizeArgOrExit(arg) {
   if (arg === undefined) return undefined;
   try {
-    return outputSize(arg, { width: 1, height: 1 }).size;
+    return outputSize(arg, { width: 1, height: 1 }, undefined, "--size").size;
   } catch (err) {
-    console.error("--" + err.message);
+    console.error(err.message);
     process.exit(2);
   }
 }

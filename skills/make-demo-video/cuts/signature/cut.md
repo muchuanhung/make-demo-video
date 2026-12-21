@@ -41,7 +41,7 @@
 
 ## 做法
 
-1. 複製 `<skill>/cuts/signature/kit.html` 成 `<out>/reel.html`，只改 `SIGNATURE`、「元素」、`seek` 三段；工具函式（`eo`、`spring`、`circle`/`roundRect`/`mix` 變形、`actor` 自動動態模糊）照用。尺寸：9:16 是 720×1280、16:9 是 1280×720、1:1 是 1080×1080。
+1. 複製 `<skill>/cuts/signature/kit.html` 成 `<out>/reel.html`，只改 `SIGNATURE`、「元素」、`seek` 三段；工具函式（`eo`、`spring`、`circle`/`roundRect`/`mix` 變形、`actor` 自動動態模糊）照用。尺寸：9:16 是 720×1280、16:9 是 1280×720、1:1 是 1080×1080，只能用這三種（`signature.mjs beats`、`render` 會檢查）；要出 1080p 時不改尺寸，算圖加 `--size 1080`。
 2. 一套字型（要有繁中字），最多三個顏色加黑白，顏色取自素材；一種鏡頭語言（例如只有垂直移動與前後傾）。字一律用骨架的 `text()`（`.t` 已上下左右留白）：粗體中文字形會超出 `line-height: 1` 的框，`clip-path` 照框切，自己做的字元素要用 `clip-path` 進場時也要加 `padding: 0.22em 0.08em`；照字寬（`offsetWidth`）排版的字只加上下 `padding: 0.22em 0`（用骨架的 `.t` 時把它改成這個值），免得字寬多出 0.16em。
 3. 每一格都只由 t 決定：`seek(t)` 每次把每個元素的樣式重算一遍。不用 CSS 動畫、transition、計時器、`Math.random`（用 `rng(seed)`）。
 4. 緩動只用指數（`eo`、`ei`、`eio`）與不回彈的彈簧（`spring`）；快速移動用 `actor` 讓模糊跟著速度與方向。
