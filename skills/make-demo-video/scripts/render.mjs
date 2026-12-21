@@ -13,6 +13,7 @@ import { toWav, mixNarration, SAMPLE_RATE } from "./mixdown.mjs";
 import { readWav } from "./tts.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, removeGifSource } from "./encode.mjs";
+import { inspectPage } from "./inspect.mjs";
 
 const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open", "music"]);
 if (!args.storyboard || !args.style) {
@@ -53,8 +54,6 @@ async function main() {
   }
   // 輸出解析度：版面照分鏡表的 CSS 尺寸，1080 時調高截圖的像素密度
   const out = outputSize(sizeArg, board, board.size);
-  const warn = formatWarnings(board.warnings);
-  if (warn) console.log(warn);
   await mkdir(outDir, { recursive: true });
   const playerFile = path.join(outDir, `${name}.player.html`);
   await writeFile(playerFile, await buildPlayer(board, style));
@@ -78,6 +77,13 @@ async function main() {
       return page;
     }));
     opened = workers.length;
+    // 算圖前先檢查算出來的畫面（字跑出畫面、手機停住時看不看得到 to 的字），跟分鏡檢查的提醒一起印；檢查本身出錯也不擋算圖
+    const seen = await inspectPage(workers[0], board).catch((err) => {
+      console.log("畫面檢查沒跑成（照樣算圖）：" + err.message);
+      return [];
+    });
+    const warn = formatWarnings([...board.warnings, ...seen]);
+    if (warn) console.log(warn);
 
     // 口述簡報的旁白先混成暫存的 WAV，再跟畫面一起交給 ffmpeg；其他剪法輸出無聲影片
     const narrated = board.narration?.length > 0;

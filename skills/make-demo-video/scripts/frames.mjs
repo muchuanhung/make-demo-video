@@ -2,10 +2,13 @@
 // 分鏡板的縮圖：每一幕各截一格，不算整支影片，幾秒就好。進度面板在分鏡表改動後會自己跑這支。
 // 用法：node frames.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>]
 // 輸出 <out>/scene-1.png … scene-N.png（預設 <分鏡表所在資料夾>/frames），多出來的舊檔會刪掉。
+// 順便檢查算出來的畫面（字跑出畫面、手機停住時看不看得到 to 的字，見 inspect.mjs），提醒併進 lint.json；
+// 再存一張轉場總表 transitions.png（每個換幕的前、中、後三格）。
 // 另外各存一份 scene-N.jpg：VS Code 面板沒有 Image，縮圖要包成 base64 塞進面板，面板輸出上限 256KB，PNG 幾張就超過。
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings } from "./lib.mjs";
+import { inspectPage, transitionSheet } from "./inspect.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 if (!args.storyboard || !args.style) {
@@ -45,6 +48,13 @@ try {
     await page.evaluate((x) => window.seek(x), t);
     await page.screenshot({ path: path.join(outDir, `scene-${i + 1}.png`) });
     await page.screenshot({ path: path.join(outDir, `scene-${i + 1}.jpg`), type: "jpeg", quality: 60 });
+  }
+  // 畫面檢查出錯（例如播放器少了 window.timeline）時只說一聲，縮圖照樣交出去
+  try {
+    board.warnings.push(...(await inspectPage(page, board)));
+    if (!(await transitionSheet(page, board, path.join(outDir, "transitions.png")))) await rm(path.join(outDir, "transitions.png"), { force: true });
+  } catch (err) {
+    console.log("畫面檢查沒跑成（縮圖照樣產生）：" + err.message);
   }
 } finally {
   await browser.close();

@@ -92,7 +92,7 @@ flowchart TD
   style[style.json 或內建風格] --> build
   build --> html[demo.player.html]
   html --> render[render.mjs<br/>逐格 seek t → 截 PNG（只出 MP4 時截 JPEG）→ ffmpeg stdin]
-  html --> frames[frames.mjs<br/>每幕一格縮圖＋lint.json，給面板]
+  html --> frames[frames.mjs<br/>每幕一格縮圖＋lint.json，給面板<br/>畫面檢查 inspect.mjs、transitions.png]
   render --> mp4[demo.mp4]
   render --> gifsrc[GIF 中間檔<br/>同一個 ffmpeg 分一路，無損] --> gif[demo.gif]
   render --> page[result-page.mjs<br/>demo.html 結果頁]
@@ -103,6 +103,13 @@ flowchart TD
 - **模板在 Node 端展開**（`shots.mjs`、`walkthrough.mjs`），播放器只認得低階幕別（`KINDS`：title、phone、card、page…）。所以加模板通常不用動播放器。
 - **錨點檔**是 `capture.mjs --full` 截長圖時一起寫的，記錄頁面上每段標題的位置。分鏡表寫的是「捲到哪段字」，不寫像素；找不到那段字就擋下來，並列出截圖上有哪些字。
 - **錯誤和提醒分兩層**：`loadStoryboard` 遇到錯誤會丟出例外，擋下算圖；`lintShots` 和攝影機檢查只回傳提醒，例如字停不夠久、相鄰兩幕太像。提醒交給 Claude 修，`check.mjs` 只跑這一層，不開瀏覽器，一秒內完成。
+- **算出來的畫面檢查**（`inspect.mjs`，#58）：分鏡表看不出字實際排出來的位置，所以 `frames.mjs`（面板改分鏡表後自動跑）和 `render.mjs`（截圖前）會開播放器 seek 到幾個時間點，在瀏覽器裡量座標、在 Node 端判斷。提醒的格式跟 `lintShots` 一樣（`{ row, message }`），併進 `lint.json` 讓面板照幕顯示；不擋算圖，檢查本身出錯也只印一行。
+  - **字**：每一幕的最後一格（旁白頁加每句字幕的中間）量每段字的每一行，有沒有超出畫面或被 `overflow` 外框切到。播放器的字動畫都是進場後停住，最後一格就是最大範圍；轉場時字被推出畫面是設計，不算。`text-overflow: ellipsis` 是刻意截斷（終端機視窗名稱、網址列），不量。同一幕的同一段字只提醒一次。
+  - **手機停住時的 `to`**：展開模板時把 `to` 的錨點記成 `look`（錨點佔截圖寬高的比例、捲到 `to` 的關鍵格時間），跟手機捲動用同一個錨點。在螢幕裡放一個一樣大的透明方塊，量它在手機停好時和最後一格露在畫面上的比例。「停好」照播放器的算法：這一幕的動畫晚 `delay` 秒開始（zoom、blur），還要等轉場和手機進場結束。手機固定轉 3.5 度，轉過的外接框會把露出比例算高，所以量的時候先把轉角拿掉。錨點在截圖左右兩邊外面（x 超出 0–1）就是網頁上藏起來的字。門檻寫在 `LOOK_VISIBLE`、`LOOK_COVERED`。
+  - **轉場總表** `frames/transitions.png`：每個換幕截換幕前、轉場中間、新一幕進場停好三格。轉場秒數和 `delay` 從播放器的 `window.timeline` 讀，不另外抄一份。
+  - **錨點挑錯抓不到**：`look` 跟捲動用同一個錨點，挑錯時方塊也放在挑錯的位置，量起來一定看得到。重複的字靠 `lintShots` 的錨點提醒（#55）。招牌片走 `signature.mjs beats` 自己的檢查（含 clip-path 切字，#54），不經過這裡。
+  - **不檢查「哪一格算太久」**：逐格算圖時每格都在等瀏覽器下一次畫面更新（實測三支範例中位數 31–34 ms、p95 35–36 ms，各幕差不多），算得慢只會讓算圖變久，成品不會卡頓。
+  - **代價**：`frames.mjs` 多截轉場總表，同一份分鏡表從約 1.2 秒變約 2.2 秒；`render.mjs` 的檢查本身幾十毫秒。
 - **動態模糊**：`--motion-blur N` 讓每格拍 N 張再用 ffmpeg 的 `tmix` 平均，但子格不跨過換幕，硬切才不會疊影。
 - **多分頁平行算圖**（`parallel.mjs`）：同一個瀏覽器開 `--pages` 個分頁（預設照 CPU 核心數，最多 8 個），第 i 格固定交給第 i % N 個分頁，算好照順序寫進 ffmpeg。截圖大多在等瀏覽器的下一次畫面更新，多開分頁能把等待疊起來。實測（1280×720，一般剪法）：只量截圖時 8 個分頁的吞吐量 Mac（M4 Pro）約 3.8 倍、GitHub Actions 4 核機器約 2.7 倍；整支算圖（含開瀏覽器與 ffmpeg）在 Mac 上 weather-board 24 秒的片從 17.5 秒變 4.1 秒、操作示範範例從 24.0 秒變 4.5 秒。固定分配是因為 Chrome 放大截圖時的點陣化會受那個分頁先前畫過哪些格影響（最多差 6/255）：分配固定，重算時這些差異不會跟著變，只剩分頁同時點陣化偶發的 1/255。一格一格算（`--pages 1`）重算時本來也偶有細微差異（weather-board 實測 PSNR 52 dB 以上），所以兩種都不保證逐格位元相同。
 - **GIF 不從 MP4 轉**（`encode.mjs`）：算圖的 ffmpeg 把截圖分成兩路，一路壓 MP4，另一路縮成 GIF 的寬度和張數、用 ffv1 無損存成中間檔（放在系統暫存資料夾裡用 `mkdtemp` 開的私人資料夾，Linux 共用的 `/tmp` 才不會被別人先放連結），算完再轉 GIF，網點用最細的 bayer（`bayer_scale=5`）。從 MP4 轉時每格都帶著有損壓縮的細微雜訊，GIF「只重畫有變的區塊」（`diff_mode=rectangle`）幾乎省不了；預設粗細的網點則讓平面介面的色塊壓不下去、字邊長出顆粒；完全不加網點，大片漸層又會一圈一圈的色階。最細的 bayer 網點只加在調色盤裡沒有的顏色上，色塊和字一樣乾淨，漸層只鋪一層很淡的網點，檔案比完全不加多 3–10%。所以要做 GIF 時截圖改用 PNG：JPEG 的雜訊一樣會讓 GIF 變大。PNG 用 Chrome 的 `optimizeForSpeed`，像素跟一般 PNG 完全一樣，一張約 17 ms，比 Playwright 的 JPEG（約 34 ms）還快，只是檔案比較大。CDP 截圖要帶 `clip`：招牌片是先開分頁再改尺寸，不帶的話會截到視窗實際的大小。PNG 沒有色彩標記，MP4 要自己標成 BT.601（`bt470bg`），播放器才不會當成 BT.709 解碼。實測（2026-12，Mac M4 Pro）：三支 16:9 快速導覽 GIF 小 15–19%、算圖多 0.6–1.2 秒；weather-board 小 25%；招牌片 showreel（60fps、每格 3 張子格）小 13%，算圖從 18.4 秒變 23.5 秒左右，多約三成。GIF 太大時用 `--gif-colors 64` 再小兩成左右，漸層的網點會粗一點。
@@ -248,6 +255,7 @@ sequenceDiagram
 | `<name>-full.png` ＋ `<name>-full.json` | `capture.mjs` | 分鏡表的 `image`、`to`；`shots.mjs` 找錨點 |
 | `storyboard.json` | Claude（③），面板排序、刪除、改拍數時也會改 | `check.mjs`、`frames.mjs`、`render.mjs` |
 | `frames/scene-N.jpg`、`frames/lint.json` | `frames.mjs` | 面板 |
+| `frames/transitions.png` | `frames.mjs` | Claude（沒有面板時看轉場） |
 | `reel.html`、`beats.md` | Claude（招牌片） | `signature.mjs` |
 | `beats/beats.json`、`beats-sheet.png` | `signature.mjs beats` | 面板、Claude |
 | `narration/<雜湊>.wav`、`narration/<雜湊>.json`（句界、逐字時間）、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
@@ -333,7 +341,7 @@ node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-boa
 
 - **Claude 執行 skill 時不改 skill 本身**：`SKILL.md` 規定 Claude 只寫輸出資料夾。開發者改 `player/`、`scripts/` 是正常的，但 Claude 跑流程時遇到做不到的效果，應該停下來回報，而不是改播放器繞過檢查。
 - **畫面上的字只能來自腳本**：鏡頭模板把 `heading` 原樣放上畫面；招牌片則由 `signature.mjs` 比對畫面上每段字和 `script.md`。新功能不要讓 Claude 有機會在畫面上自己編字。
-- **檢查寫成純函式**：`signatureProblems`、`lintShots`、`planCamera`、`page-actions.mjs` 都不需要瀏覽器，測試直接呼叫。新的檢查請照這個寫法。
+- **檢查寫成純函式**：`signatureProblems`、`lintShots`、`planCamera`、`page-actions.mjs` 都不需要瀏覽器，測試直接呼叫。要量畫面的檢查（`inspect.mjs`）也拆成兩半：瀏覽器裡只量座標，判斷寫成純函式（`textProblems`、`lookProblems`）。新的檢查請照這個寫法。
 - **錯誤訊息要指到「哪一幕、哪個欄位、怎麼改」**：讀錯誤訊息的通常是 Claude，它要能照著修。
 - **金鑰不進 repo**：AI 語音這類要金鑰的功能，一律從使用者的環境變數讀，誰用誰付費；repo 是公開的，金鑰被 commit 進來任何人都能拿去用。`node tools/check-secrets.mjs` 掃描整個 repo；`git config core.hooksPath .githooks` 啟用後，每次 commit 前會自動檢查，有金鑰就擋下。
 

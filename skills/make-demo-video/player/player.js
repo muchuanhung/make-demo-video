@@ -417,7 +417,7 @@
     stage.append(node);
     // zoom、blur 轉場先讓前一幕走：新一幕的動畫晚一點開始（跟 shots.mjs 的 TIMING.animDelay 一致）。
     const delay = scene.settled ? 0 : ({ zoom: 0.18, blur: 0.12 })[tr] || 0;
-    scenes.push({ node, anims, start: cursorTime, dur, tr, delay, from: scene.from || { x: 0.5, y: 0.62 }, halo: node.querySelector(".halo") });
+    scenes.push({ node, anims, start: cursorTime, dur, tr, trDur: TRANSITIONS[tr] ?? 0.3, delay, from: scene.from || { x: 0.5, y: 0.62 }, halo: node.querySelector(".halo") });
     cursorTime += dur;
   }
 
@@ -668,8 +668,7 @@
     for (const n of floating) n.style.display = "none";
     const s = scenes[i];
     const lt = t - s.start;
-    const trDur = TRANSITIONS[s.tr] ?? 0.3;
-    const k = trDur ? clamp(lt / trDur) : 1;
+    const k = s.trDur ? clamp(lt / s.trDur) : 1;
     draw(s, lt - s.delay, t);
 
     // 轉場前半段：需要前一幕的轉場（wipe、push、blur）把前一幕停在最後一格一起畫。
@@ -725,6 +724,8 @@
     bar.style.width = (t / total) * 100 + "%";
   };
   window.duration = total;
+  // 每一幕的起點、長度、轉場、轉場秒數、動畫晚開始的秒數：給 Node 端的畫面檢查（scripts/inspect.mjs）挑要量、要截哪幾格，不必另外抄一份
+  window.timeline = scenes.map((s) => ({ start: s.start, dur: s.dur, tr: s.tr, trDur: s.trDur, delay: s.delay }));
 
   // 直接用瀏覽器打開 player.html 時自動循環播放，方便不算圖就先預覽。
   // 中文網路字體是切成很多小檔、用到才下載：先把每一幕（包括還沒出場的）用到的字都載好。
