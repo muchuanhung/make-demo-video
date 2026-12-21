@@ -133,8 +133,12 @@ export function findAnchor(anchors, text, { below } = {}) {
 }
 
 const round = (x) => Math.round(x * 1000) / 1000;
-// 捲動位置往下挪一點（錨點或比例都可以）：手機「停住」時其實要慢慢捲，完全不動的畫面會像當掉。
+// 捲動位置往下挪一段（錨點或截圖比例都可以）：沒寫 to 時，intro 捲到哪裡。
 const nudge = (p, d) => (p.a != null ? { a: round(p.a + d) } : { y: round((p.y ?? 0) + d) });
+// 手機「停住」時其實要慢慢捲（完全不動的畫面會像當掉），捲的量照螢幕高度（關鍵格的 sh），不照截圖高度：
+// 截圖很長時照比例捲，停在螢幕上方 22% 的字會被捲出去。最多捲 0.12，字最後停在螢幕上方約 10%，在動態島下面。
+const DRIFT = { intro: 0.06, feature: 0.04, content: 0.02, toggle: 0.04, toggleAfter: 0.12 };
+const drift = (p, sh) => ({ ...p, sh });
 const lineCount = (text) => String(text ?? "").split("\n").length;
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g;
@@ -337,8 +341,8 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       const a = round(seconds * 0.4);
       // 前後兩半都慢慢往下捲，而且斜切那一刻兩張圖停在同一個位置，看起來是同一個畫面變了色。
       out = [
-        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...nudge(pos, 0.012) }], look: lookAt(pos, s.to, s.image, 0) },
-        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...nudge(afterPos, 0.012) }, { at: 1, ...nudge(afterPos, 0.04) }], look: lookAt(afterHit, s.to, s.after, 0) },
+        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...drift(pos, DRIFT.toggle) }], look: lookAt(pos, s.to, s.image, 0) },
+        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...drift(afterPos, DRIFT.toggle) }, { at: 1, ...drift(afterPos, DRIFT.toggleAfter) }], look: lookAt(afterHit, s.to, s.after, 0) },
       ];
       for (const half of out) if (!half.look) delete half.look;
     } else {
@@ -348,13 +352,13 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
         const from = matchStart || top;
         // 前 45% 從銜接的位置慢慢開始捲（讓人看清楚上一句也在這裡），後半加速捲到 to
         const end = to || nudge(from, 0.1);
-        keys = [{ at: 0, ...from }, { at: 0.45, ...nudge(from, 0.015) }, { at: 0.95, ...end }, { at: 1, ...end }];
+        keys = [{ at: 0, ...from }, { at: 0.45, ...drift(from, DRIFT.intro) }, { at: 0.95, ...end }, { at: 1, ...end }];
       } else if (s.shot === "feature") {
         const from = matchStart || top;
-        keys = [{ at: 0, ...from }, { at: 0.3, ...nudge(from, 0.01) }, { at: 1, ...(to || { y: 0.3 }) }];
+        keys = [{ at: 0, ...from }, { at: 0.3, ...drift(from, DRIFT.feature) }, { at: 1, ...(to || { y: 0.3 }) }];
       } else if (s.shot === "content") {
         const from = matchStart || top;
-        keys = [{ at: 0, ...from }, { at: 0.15, ...nudge(from, 0.005) }, { at: 0.9, ...(to || { y: 0.15 }) }, { at: 1, ...(to || { y: 0.15 }) }];
+        keys = [{ at: 0, ...from }, { at: 0.15, ...drift(from, DRIFT.content) }, { at: 0.9, ...(to || { y: 0.15 }) }, { at: 1, ...(to || { y: 0.15 }) }];
       } else {
         // cta：很快捲到聯絡區，停住
         const from = matchStart || top;

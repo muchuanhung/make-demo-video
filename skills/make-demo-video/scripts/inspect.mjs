@@ -130,9 +130,12 @@ export function measureLook({ index, box: [x0, y0, x1, y1] }) {
     if (!(e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true)) continue;
     covers.push(box(e.getBoundingClientRect()));
   }
+  // 動態島蓋在螢幕上方，大小不跟著 phoneScale 縮
+  const islandEl = phone?.querySelector(".island");
+  const island = islandEl ? box(islandEl.getBoundingClientRect()) : null;
   const frame = box(stage.getBoundingClientRect());
   if (phone) phone.style.rotate = rotate;
-  return { look, screen: screenBox, frame, covers };
+  return { look, screen: screenBox, frame, covers, island };
 }
 
 const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
@@ -141,7 +144,7 @@ const meet = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b
 /**
  * measureLook 的結果 → 提醒：to 那段字露出太少（藏在網頁左右兩邊、捲過頭、還沒捲到、手機超出畫面），或被畫面上的字蓋住。
  * box 是錨點佔截圖寬高的比例：x 超出 0–1 就是網頁上藏在左右兩邊的字，截圖裡本來就看不到。
- * @param {{ look: object, screen: object, frame: object, covers: object[] } | null} m
+ * @param {{ look: object, screen: object, frame: object, covers: object[], island?: object | null } | null} m
  * @param {{ text: string, where: string, box?: number[] }} info
  */
 export function lookProblems(m, { text, where, box = [0, 0, 1, 1] }) {
@@ -165,6 +168,8 @@ export function lookProblems(m, { text, where, box = [0, 0, 1, 1] }) {
   }
   const covered = Math.max(0, ...m.covers.map((c) => area(meet(shown, c)) / whole));
   if (covered > LOOK_COVERED) return [`${where}：手機停住時 to「${text}」有 ${Math.round(covered * 100)}% 被畫面上的字蓋住；換 layout，或 to 改成同一區塊裡沒被蓋住的字`];
+  const underIsland = m.island ? area(meet(shown, m.island)) / whole : 0;
+  if (underIsland > LOOK_COVERED) return [`${where}：手機停住時 to「${text}」有 ${Math.round(underIsland * 100)}% 被手機的動態島蓋住；調大 phoneScale 或換 layout`];
   return [];
 }
 

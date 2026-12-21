@@ -205,7 +205,7 @@
         const keep = prev && prev.kind === "phone" && (tr === "cut" || tr === "wipe");
         const phoneIn = scene.phoneIn || (keep ? "keep" : tr === "push" ? "lift" : tr === "blur" ? "right" : "zoomin");
         if (phoneIn !== "keep") enter(phone, phoneIn === "right" ? 0.1 : 0, phoneIn);
-        const keys = scene.scroll && scene.scroll.length ? scene.scroll : [{ at: 0, y: 0 }, { at: 1, y: 0.04 }];
+        const keys = scene.scroll && scene.scroll.length ? scene.scroll : [{ at: 0, y: 0 }, { at: 1, y: 0, sh: 0.12 }];
         anims.push({ kind: "phone", phone, screen, img, keys, seed: index });
         const tags = scene.tags || [];
         if (tags.length) node.classList.add("has-tags");
@@ -485,11 +485,12 @@
   }
 
   // 手機：螢幕裡的長截圖照 scroll 關鍵格捲動。
-  // 關鍵格寫 y：螢幕頂端對到截圖高度的比例；寫 a（錨點）：那段字停在螢幕上方 22% 的位置。
+  // 關鍵格寫 y：螢幕頂端對到截圖高度的比例；寫 a（錨點）：那段字停在螢幕上方 22% 的位置；
+  // sh：再往下捲幾個螢幕高度（慢慢捲用，不跟著截圖長度變）。
   function applyPhone(a, lt, dur, t) {
     const sh = a.screen.clientHeight, sw = a.screen.clientWidth;
     const ih = a.img.naturalWidth ? (sw * a.img.naturalHeight) / a.img.naturalWidth : sh;
-    const keys = a.keys.map((key) => ({ at: key.at, ty: key.a != null ? key.a * ih - 0.22 * sh : (key.y ?? 0) * ih }));
+    const keys = a.keys.map((key) => ({ at: key.at, ty: (key.a != null ? key.a * ih - 0.22 * sh : (key.y ?? 0) * ih) + (key.sh ?? 0) * sh }));
     const { ty: raw } = track(keys, clamp(lt / dur), { ty: 0 }, easeInOut);
     const ty = Math.max(0, Math.min(ih - sh, raw));
     a.img.style.transform = `translateY(${-ty}px)`;
