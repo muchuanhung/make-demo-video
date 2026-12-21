@@ -20,7 +20,38 @@ export const KINDS = ["title", "terminal", "file", "browser", "phone", "card", "
 export const TONES = ["base", "invert", "accent"];
 export const TRANSITIONS = ["cut", "fade", "slide", "blur", "wipe", "push", "zoom", "flash", "iris", "pan"];
 export const LAYOUTS = ["right", "left", "big"];
-const SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
+export const SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
+
+/** 版面尺寸要是 SIZES 的其中一組（招牌片自己寫寬高，不檢查的話 1080p 會算出奇數寬、或默默變成別的尺寸）。 */
+export function layoutSizeProblem({ width, height }, label = "尺寸") {
+  if (Object.values(SIZES).some(([w, h]) => w === width && h === height)) return null;
+  return `${label}要是 ${Object.values(SIZES).map(([w, h]) => `${w}×${h}`).join("、")} 其中一種，現在是 ${width}×${height}`;
+}
+
+/**
+ * 輸出解析度：命令列的 --size 優先，其次分鏡表最上層的 size，都沒寫是 720。
+ * 版面一律照 SIZES 的 CSS 尺寸排（模板、攝影機、檢查都不用改），1080 時截圖的像素密度調成 短邊 ÷ 1080 倍：
+ * 16:9 變 1920×1080、9:16 變 1080×1920；1:1 本來就是 1080×1080，兩種都一樣。
+ * @returns {{ size: number, scale: number, width: number, height: number }} width、height 是輸出的像素
+ */
+export function outputSize(arg, frame, boardSize, label = "size") {
+  const raw = arg ?? boardSize ?? 720;
+  const size = Number(raw);
+  if (raw === "" || ![720, 1080].includes(size)) throw new Error(`${label} 只能是 720 或 1080（影片短邊幾個像素），現在是「${raw}」`);
+  const scale = Math.max(1, size / Math.min(frame.width, frame.height));
+  return { size, scale, width: Math.round(frame.width * scale), height: Math.round(frame.height * scale) };
+}
+
+/** 給命令列用：--size 寫錯時印訊息、以參數錯誤的結束碼 2 結束，在開瀏覽器之前就停。沒寫時回傳 undefined（照分鏡表）。 */
+export function sizeArgOrExit(arg) {
+  if (arg === undefined) return undefined;
+  try {
+    return outputSize(arg, { width: 1, height: 1 }, undefined, "--size").size;
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+}
 
 export function parseArgs(argv, booleans = []) {
   const args = { _: [] };
@@ -86,6 +117,7 @@ export async function loadStoryboard(file) {
   const size = SIZES[board.aspect || "16:9"];
   if (!size) throw new Error(`aspect 只能是 ${Object.keys(SIZES).join("、")}`);
   if (!Array.isArray(board.scenes) || !board.scenes.length) throw new Error("分鏡表沒有 scenes");
+  if (board.size !== undefined) outputSize(undefined, { width: size[0], height: size[1] }, board.size);
 
   // 截圖旁邊的錨點檔（home-full.png → home-full.json，capture.mjs --full 會一起產生）
   // pageMap 留整份錨點檔（頁面寬高給攝影機算位置），anchorsOf 只給錨點陣列。
@@ -157,6 +189,7 @@ export async function loadStoryboard(file) {
     narrationMissing: narration.missing,
     width: size[0],
     height: size[1],
+    size: board.size,
     portrait: size[1] > size[0],
     // 0.7、0.6 這類秒數相加會有浮點誤差（11.999999…），四捨五入到毫秒。
     duration: Math.round(scenes.reduce((sum, s) => sum + s.seconds, 0) * 1000) / 1000,

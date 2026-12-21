@@ -68,6 +68,8 @@ The pane shows thumbnails in the VS Code Claude chat panel and in terminals with
 
 The pane's UI is in Traditional Chinese only.
 
+Videos render at 720p (1280×720, or 720×1280 vertical) by default. For social posts, slides or full-screen playback, ask for 1080p: Claude adds `"size": 1080` to the storyboard (re-renders keep it), or passes `--size 1080` to `render.mjs` or `signature.mjs render`. The layout stays the same and only the pixel density goes up; the MP4 gets larger and rendering takes longer (measurements in [docs/architecture.md](docs/architecture.md)), and the GIF stays 640 wide.
+
 ### Made with make-demo-video
 
 Made a video with it? Post it in [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell) with a link to your project and the cut you used. Selected ones get listed here.

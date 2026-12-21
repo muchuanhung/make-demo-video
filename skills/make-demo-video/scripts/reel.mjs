@@ -67,10 +67,11 @@ function run(cmd, cmdArgs, quiet = true) {
 await mkdir(outDir, { recursive: true });
 const started = Date.now();
 // 各段之間沒有相依，一起算比較快；同一組分鏡表＋風格只算一次。
+// 一律 --size 720：分鏡表寫了 size 1080 的段落也照 720p 算，接片時每段才是同一個尺寸。
 const jobs = [...new Map(clips.map((c) => [c.name, c])).values()];
 await Promise.all(
   jobs.map((c) =>
-    run(process.execPath, [render, "--storyboard", c.storyboard, "--style", c.style, "--out", outDir, "--name", c.name, "--no-gif", "--no-open"]).then(() =>
+    run(process.execPath, [render, "--storyboard", c.storyboard, "--style", c.style, "--out", outDir, "--name", c.name, "--size", "720", "--no-gif", "--no-open"]).then(() =>
       console.log(`✓ ${c.name}`),
     ),
   ),

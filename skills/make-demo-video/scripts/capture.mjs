@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // 把一個網址截成幾張圖，給分鏡表的 browser、phone 幕用。
-// 用法：node capture.mjs <網址> --out <資料夾> [--shots 2] [--full] [--mobile] [--scheme dark|light] [--name 檔名] [--click "字 > type:字 > 字"]
+// 用法：node capture.mjs <網址> --out <資料夾> [--shots 2] [--full] [--mobile] [--scale 2] [--scheme dark|light] [--name 檔名] [--click "字 > type:字 > 字"]
 // --mobile：用手機寬度截圖（390×693、2 倍解析度），給 9:16 直式影片與 phone 幕用。
 // --full：另外截一張整頁長圖（shot-full.png），phone 幕用它往下捲；同時寫一份錨點檔（shot-full.json），
 //         記下每個標題、大字、連結與按鈕在頁面上的高度比例（y）與位置（box：x、y、寬、高，CSS 像素；
 //         圖上的像素要乘以 scale），分鏡表用 to／from 寫「捲到哪段字」、游標用 box 對準要點的東西，不用猜數字。
 //         能點的（連結、按鈕、輸入框）標 click: true。
+// --scale：截圖的像素密度（1–3），桌機預設 1、手機預設 2。要出 1080p（render.mjs --size 1080）時桌機加 --scale 2，
+//          網頁鋪滿畫面、推近看細節時字才不會糊；版面和錨點檔一樣是 CSS 像素，分鏡表不用改。
 // --scheme：模擬系統的深色／淺色模式，網站跟著系統切主題時可以各截一組。
 // --name：檔名前綴，預設 shot（shot-1.png、shot-full.png）；同一個資料夾截多頁時用來分開。
 // --click：截圖前先照順序操作網頁，用 > 分開每一步；寫字就是點畫面上那段字（連結、按鈕、輸入框的提示字），
@@ -20,7 +22,7 @@ import { parseSteps, pickTarget } from "./page-actions.mjs";
 const args = parseArgs(process.argv.slice(2), ["full", "mobile"]);
 const url = args._[0];
 if (!url || !/^https?:\/\//.test(url)) {
-  console.error("用法：node capture.mjs <http(s) 網址> --out <資料夾> [--shots 2] [--full] [--mobile] [--scheme dark|light] [--name 檔名] [--click \"字 > type:字 > 字\"]");
+  console.error("用法：node capture.mjs <http(s) 網址> --out <資料夾> [--shots 2] [--full] [--mobile] [--scale 2] [--scheme dark|light] [--name 檔名] [--click \"字 > type:字 > 字\"]");
   process.exit(2);
 }
 let steps = [];
@@ -28,6 +30,11 @@ try {
   if ("click" in args) steps = parseSteps(args.click);
 } catch (err) {
   console.error(err.message);
+  process.exit(2);
+}
+const scale = args.scale === undefined ? (args.mobile ? 2 : 1) : Number(args.scale);
+if (![1, 2, 3].includes(scale)) {
+  console.error("--scale 只能是 1、2、3（截圖的像素密度；要出 1080p 時桌機用 2）");
   process.exit(2);
 }
 if (args.scheme && !["dark", "light"].includes(args.scheme)) {
@@ -44,7 +51,8 @@ try {
   const viewport = args.mobile ? { width: 390, height: 693 } : { width: 1280, height: 720 };
   const page = await browser.newPage({
     viewport,
-    ...(args.mobile ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}),
+    deviceScaleFactor: scale,
+    ...(args.mobile ? { isMobile: true, hasTouch: true } : {}),
     ...(args.scheme ? { colorScheme: args.scheme } : {}),
   });
   await page.goto(url, { waitUntil: "networkidle", timeout: 30000 }).catch(() => page.waitForLoadState("load"));

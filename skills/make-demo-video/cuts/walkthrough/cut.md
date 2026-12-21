@@ -32,6 +32,8 @@ node <skill>/scripts/capture.mjs <網址> --out <out> --full --name step-1
 node <skill>/scripts/capture.mjs <網址> --out <out> --full --name step-2 --click "台北市"
 ```
 
+要出 1080p（分鏡表寫 `"size": 1080`）時，每一張都加 `--scale 2`：截圖變成 2 倍像素，錨點檔和分鏡表一樣用 CSS 像素，不用改。不加的話網頁在 1080p 裡會被放大 1.5 倍，推近時字會糊。
+
 `--click` 會先點那個字再截圖，用 `>` 分開每一步（`type:台北` 是在剛點的輸入框打字）；每次都從網址重新開始，所以第 N 步要把前 N 步都寫上。要按按鈕（`focus` 的 `press`）時，再加 `--click "<按鈕的字>"` 截一張按了之後的。操作後畫面沒變（例如搜尋框還沒接上功能）就換一條路徑。
 
 ## 鏡頭順序（③）

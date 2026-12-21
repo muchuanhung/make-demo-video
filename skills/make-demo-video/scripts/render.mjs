@@ -7,7 +7,7 @@ import { once } from "node:events";
 import path from "node:path";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile } from "./lib.mjs";
+import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile, outputSize, sizeArgOrExit } from "./lib.mjs";
 import { resultPage, loadCredit } from "./result-page.mjs";
 import { toWav, mixNarration, SAMPLE_RATE } from "./mixdown.mjs";
 import { readWav } from "./tts.mjs";
@@ -16,7 +16,7 @@ import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, remov
 
 const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open", "music"]);
 if (!args.storyboard || !args.style) {
-  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--gif-colors 128] [--pages 8] [--no-gif] [--no-open]");
+  console.error("用法：node render.mjs --storyboard <storyboard.json> --style <id 或風格檔> [--out <資料夾>] [--fps 30] [--motion-blur 6] [--gif-width 640（直式 360）] [--gif-fps 12] [--gif-colors 128] [--size 720|1080] [--pages 8] [--no-gif] [--no-open]");
   process.exit(2);
 }
 if (args.music) console.log("--music 已不支援（不再加配樂），略過，照常算圖。");
@@ -32,6 +32,7 @@ if (!(Number.isInteger(sub) && sub >= 1 && sub <= 8)) {
 // 同時開幾個分頁算圖
 const pages = pageCountOrExit(args.pages);
 const colors = gifColorsOrExit(args["gif-colors"]);
+const sizeArg = sizeArgOrExit(args.size);
 const outDir = path.resolve(args.out || path.dirname(args.storyboard));
 const name = args.name || "demo";
 
@@ -50,6 +51,8 @@ async function main() {
   if (board.narrationMissing?.length) {
     throw new Error("旁白還沒合成完，不能算圖：\n- " + board.narrationMissing.map((m) => m.message).join("\n- "));
   }
+  // 輸出解析度：版面照分鏡表的 CSS 尺寸，1080 時調高截圖的像素密度
+  const out = outputSize(sizeArg, board, board.size);
   const warn = formatWarnings(board.warnings);
   if (warn) console.log(warn);
   await mkdir(outDir, { recursive: true });
@@ -68,7 +71,7 @@ async function main() {
   try {
     const frames = Math.round(board.duration * fps);
     const workers = await Promise.all(Array.from({ length: Math.max(1, Math.min(pages, frames)) }, async () => {
-      const page = await browser.newPage({ viewport: { width: board.width, height: board.height } });
+      const page = await browser.newPage({ viewport: { width: board.width, height: board.height }, deviceScaleFactor: out.scale });
       page.on("pageerror", (err) => { throw new Error("播放器出錯：" + err.message); });
       await page.goto("file://" + playerFile);
       await page.evaluate(() => window.ready);
@@ -125,14 +128,14 @@ async function main() {
   const qrSvg = board.url ? await QRCode.toString(board.url, { type: "svg", margin: 0 }) : "";
   const page = path.join(outDir, `${name}.html`);
   const credit = await loadCredit(board.url);
-  await writeFile(page, resultPage(board, style, {
+  await writeFile(page, resultPage({ ...board, width: out.width, height: out.height }, style, {
     mp4: path.basename(mp4), mp4Bytes: (await stat(mp4)).size,
     gif: gif && path.basename(gif), gifBytes: gif && (await stat(gif)).size, gifWidth,
     qrSvg, credit,
   }));
 
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  console.log(`完成，花了 ${seconds} 秒（影片 ${board.duration} 秒、${board.raw.length} 幕、風格 ${style.id}、${opened} 個分頁）`);
+  console.log(`完成，花了 ${seconds} 秒（影片 ${board.duration} 秒、${out.width}×${out.height}、${board.raw.length} 幕、風格 ${style.id}、${opened} 個分頁）`);
   console.log(`MP4   ${mp4}`);
   if (gif) {
     const mb = (await stat(gif)).size / 1048576;

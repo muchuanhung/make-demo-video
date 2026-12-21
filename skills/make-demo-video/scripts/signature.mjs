@@ -2,7 +2,7 @@
 // 招牌片（cuts/signature）的工具：Claude 寫好 reel.html 之後用它檢查、出每拍縮圖、算圖。
 // 用法：
 //   node signature.mjs beats  <out>/reel.html [--script <out>/script.md]   每拍一張縮圖＋自動檢查（沒過時結束碼 1）
-//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--no-gif] [--no-open]
+//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--size 720|1080] [--no-gif] [--no-open]
 import { readFile, writeFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { parseArgs, launchBrowser, openFile } from "./lib.mjs";
+import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit, layoutSizeProblem } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, removeGifSource } from "./encode.mjs";
@@ -39,6 +39,10 @@ export function signatureProblems(sig, scriptText) {
   const out = [];
   for (const key of ["width", "height", "duration", "beat"]) if (!(sig[key] > 0)) out.push(`SIGNATURE.${key} 要是正數`);
   if (!sig.concept || /（一行概念）/.test(sig.concept)) out.push("SIGNATURE.concept 還沒寫");
+  if (sig.width > 0 && sig.height > 0) {
+    const size = layoutSizeProblem(sig, "SIGNATURE 的寬高");
+    if (size) out.push(size);
+  }
   if (out.length) return out;
   const bars = sig.duration / (sig.beat * 4);
   if (Math.abs(bars * 2 - Math.round(bars * 2)) > 1e-6) out.push(`duration ${sig.duration} 秒不是半小節的整數倍（一小節 ${sig.beat * 4} 秒）`);
@@ -202,9 +206,12 @@ function watchBadValues() {
   Element.prototype.setAttribute = function (k, v) { if (bad(v)) note(`<${this.tagName.toLowerCase()}> ${k}`, v); return setAttribute.call(this, k, v); };
 }
 
-/** 在 browser 裡開一個 reel.html 分頁，等字型載入、照 SIGNATURE 設好尺寸；出錯的訊息收在 errors。 */
-async function openReelPage(browser, htmlFile) {
-  const page = await browser.newPage();
+/**
+ * 在 browser 裡開一個 reel.html 分頁，等字型載入、照 SIGNATURE 設好尺寸；出錯的訊息收在 errors。
+ * scale 是截圖的像素密度（輸出 1080p 時 1.5），版面一樣照 SIGNATURE 的尺寸排。
+ */
+async function openReelPage(browser, htmlFile, scale = 1) {
+  const page = await browser.newPage({ deviceScaleFactor: scale });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(watchBadValues);
@@ -355,20 +362,32 @@ export function resultLook(sig, look, scriptText) {
   };
 }
 
-async function render(htmlFile, args, pages, colors) {
+async function render(htmlFile, args, pages, colors, size) {
   const dir = path.dirname(htmlFile);
   const fps = Number(args.fps || 60);
   const sub = Number(args["motion-blur"] || 3);
   let opened = 1;
   const started = Date.now();
-  const { browser, page, s: sig, errors } = await openReel(htmlFile);
-  const look = await page.evaluate(reelLook).catch(() => null);
+  const { browser, page: firstPage, s: sig, errors } = await openReel(htmlFile);
+  const look = await firstPage.evaluate(reelLook).catch(() => null);
+  let page = firstPage;
+  let out;
   const mp4 = path.join(dir, "demo.mp4");
   const gif = args["no-gif"] ? null : path.join(dir, "demo.gif");
   const gifSource = gif && (await gifSourcePath());
   const format = frameFormat(Boolean(gif));
   try {
     if (errors.length || !sig) throw new Error("reel.html 打不開：" + (errors.join("；") || "沒有 window.SIGNATURE"));
+    const badSize = layoutSizeProblem(sig, "SIGNATURE 的寬高");
+    if (badSize) throw new Error(badSize);
+    // 像素密度要在開分頁時給：要出 1080p 時，照 SIGNATURE 的尺寸算好倍數再重開一次
+    out = outputSize(size, sig);
+    if (out.scale !== 1) {
+      await firstPage.close();
+      const again = await openReelPage(browser, htmlFile, out.scale);
+      if (again.errors.length) throw new Error("reel.html 打不開：" + again.errors.join("；"));
+      page = again.page;
+    }
     if (await page.evaluate(() => typeof window.renderAudio === "function")) console.log("reel.html 的 renderAudio 已不使用（不再加配樂），輸出無聲影片。");
     const ff = spawn(ffmpegPath, encodeArgs({
       fps, sub, format, mp4,
@@ -380,7 +399,7 @@ async function render(htmlFile, args, pages, colors) {
     const closed = once(ff, "close");
     const frames = Math.round(sig.duration * fps);
     // 第一個分頁沿用上面讀 SIGNATURE 的那個，其他用 openReelPage 照同樣方式開
-    const extra = await Promise.all(Array.from({ length: Math.max(0, Math.min(pages, frames) - 1) }, () => openReelPage(browser, htmlFile)));
+    const extra = await Promise.all(Array.from({ length: Math.max(0, Math.min(pages, frames) - 1) }, () => openReelPage(browser, htmlFile, out.scale)));
     opened = 1 + extra.length;
     const failed = extra.flatMap((x) => x.errors);
     if (failed.length) throw new Error("reel.html 打不開：" + failed.join("；"));
@@ -408,14 +427,14 @@ async function render(htmlFile, args, pages, colors) {
       await removeGifSource(gifSource);
     }
   }
-  console.log(`完成，花了 ${((Date.now() - started) / 1000).toFixed(1)} 秒（影片 ${sig.duration} 秒、${fps}fps、每格 ${sub} 個子格、${opened} 個分頁）`);
+  console.log(`完成，花了 ${((Date.now() - started) / 1000).toFixed(1)} 秒（影片 ${sig.duration} 秒、${out.width}×${out.height}、${fps}fps、每格 ${sub} 個子格、${opened} 個分頁）`);
   console.log(`MP4   ${mp4}`);
   if (gif) console.log(`GIF   ${gif}（${((await stat(gif)).size / 1048576).toFixed(1)} MB）`);
   const pageFile = path.join(dir, "demo.html");
   const scriptFile = path.join(dir, "script.md");
   const scriptText = existsSync(scriptFile) ? await readFile(scriptFile, "utf8") : "";
   const { board, style } = resultLook(sig, look, scriptText);
-  await writeFile(pageFile, resultPage(board, style, {
+  await writeFile(pageFile, resultPage({ ...board, width: out.width, height: out.height }, style, {
     mp4: path.basename(mp4), mp4Bytes: (await stat(mp4)).size,
     gif: gif && path.basename(gif), gifBytes: gif && (await stat(gif)).size, gifWidth: gif && (sig.width > sig.height ? 640 : 360),
     qrSvg: board.url ? await QRCode.toString(board.url, { type: "svg", margin: 0 }) : "",
@@ -429,12 +448,12 @@ async function main() {
   const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open"]);
   const [cmd, html] = args._;
   if (!["beats", "render"].includes(cmd) || !html) {
-    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--no-gif] [--no-open]");
+    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--size 720|1080] [--no-gif] [--no-open]");
     process.exit(2);
   }
   const htmlFile = path.resolve(html);
   if (cmd === "beats") await beats(htmlFile, path.resolve(args.script || path.join(path.dirname(htmlFile), "script.md")));
-  else await render(htmlFile, args, pageCountOrExit(args.pages), gifColorsOrExit(args["gif-colors"]));
+  else await render(htmlFile, args, pageCountOrExit(args.pages), gifColorsOrExit(args["gif-colors"]), sizeArgOrExit(args.size));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

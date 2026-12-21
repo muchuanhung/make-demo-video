@@ -88,6 +88,7 @@ export const printProgress = (percent) => process.stdout.write(`\r算圖中 ${pe
  * format 預設 JPEG；要做 GIF 時用 PNG（見 encode.mjs）。PNG 走 CDP 的 optimizeForSpeed：壓縮得鬆一點、像素跟一般 PNG 相同，
  * 截得比 Playwright 的 PNG 和 JPEG 都快（實測見 docs/architecture.md）。
  * CDP 截圖要帶 clip：分頁開好後才改尺寸時（招牌片），不帶 clip 會截到視窗實際的大小，不是設定的尺寸。
+ * clip 的 scale 要照分頁的像素密度（輸出 1080p 時 1.5）：寫死 1 會截回 CSS 尺寸。
  * timeAt(i, j) 是第 i 格第 j 張子格要 seek 到的秒數；每個剪法的快門規則不同，由呼叫的人決定。
  * onProgress(percent) 每算完一秒的畫面呼叫一次；印不印、印到哪裡由呼叫的人決定。
  * @param {{ pages: import("playwright-core").Page[], count: number, sub: number, fps: number,
@@ -109,7 +110,7 @@ export async function shootFrames({ pages, count, sub, fps, timeAt, stdin, onPro
   const shoot = await Promise.all(pages.map(async (page) => {
     if (format !== "png") return () => page.screenshot({ type: "jpeg", quality: 92 });
     const cdp = await page.context().newCDPSession(page);
-    const clip = { x: 0, y: 0, ...page.viewportSize(), scale: 1 };
+    const clip = { x: 0, y: 0, ...page.viewportSize(), scale: await page.evaluate(() => devicePixelRatio) };
     return async () => Buffer.from((await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip })).data, "base64");
   }));
   await orderedPool({
