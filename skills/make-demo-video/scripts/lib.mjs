@@ -132,7 +132,7 @@ export async function loadStoryboard(file) {
   // 旁白頁的秒數要先照音檔算好，展開模板時才排得出每一幕的起點
   const narration = await attachNarration(board, dir);
   const cutBeat = await cutDefaultBeat(board);
-  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null, defaultBeat: cutBeat.beat });
+  const expanded = expandShots(board, { anchorsOf: (img) => pageMap.get(img)?.anchors ?? null, pageOf: (img) => pageMap.get(img) ?? null, defaultBeat: cutBeat.beat });
   const problems = [...(cutBeat.problem ? [cutBeat.problem] : []), ...narration.problems, ...expanded.problems];
   const scenes = expanded.scenes;
   const images = {};

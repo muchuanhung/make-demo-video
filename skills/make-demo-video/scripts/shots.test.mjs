@@ -482,3 +482,25 @@ test("口述簡報版型：同一種新版型最多用兩次、不連續用；�
   assert.equal(msgs(points), "", "條列頁可以連續、可以很多次");
   assert.match(msgs([page("slide-quote", { by: "Amy", heading: "這".repeat(31) })]), /引言 31 個字，最多 30 字/);
 });
+
+test("手機幕寫了 to：記下 look（錨點佔截圖的比例、到達 to 的時間），給算出來的畫面檢查用；沒有頁面寬高或沒寫 to 時不記", () => {
+  const list = { "p.png": [{ text: "頁首", y: 0.01, box: [0, 10, 100, 20] }, { text: "定價方案", y: 0.5, box: [40, 1000, 200, 40] }] };
+  const pages = { "p.png": { width: 400, height: 2000 } };
+  const run = (scenes, pageOf = (img) => pages[img] || null) => expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf }).scenes;
+  const box = [0.1, 0.5, 0.6, 0.52];
+  for (const [shot, at] of [["intro", 0.95], ["feature", 1], ["content", 0.9], ["cta", 0.45]]) {
+    const [s] = run([{ shot, heading: "看定價", image: "p.png", to: "定價方案" }]);
+    assert.deepEqual(s.look, { text: "定價方案", at, box }, shot);
+  }
+  const halves = run([{ shot: "toggle", heading: "切換", image: "p.png", after: "p.png", to: "定價方案" }]);
+  assert.deepEqual(halves.map((h) => h.look), [{ text: "定價方案", at: 0, box }, { text: "定價方案", at: 0, box }]);
+  assert.equal(run([{ shot: "feature", heading: "看定價", image: "p.png" }])[0].look, undefined, "沒寫 to");
+  assert.equal(run([{ shot: "feature", heading: "看定價", image: "p.png", to: "定價方案" }], () => null)[0].look, undefined, "沒有頁面寬高");
+  assert.ok(!("look" in run([{ shot: "toggle", heading: "切換", image: "p.png", after: "p.png" }])[0]), "toggle 沒寫 to 不留空欄位");
+  // 切換後的截圖找不到 to：後半段沿用前半的位置捲，但不能拿前一張的錨點去量後一張（會多報一條捲過頭）
+  list["q.png"] = [{ text: "頁首", y: 0.01, box: [0, 10, 100, 20] }];
+  pages["q.png"] = { width: 400, height: 4000 };
+  const missing = run([{ shot: "toggle", heading: "切換", image: "p.png", after: "q.png", to: "定價方案" }]);
+  assert.deepEqual(missing[0].look, { text: "定價方案", at: 0, box }, "前半照常");
+  assert.ok(!("look" in missing[1]), "後半找不到 to 不記 look");
+});

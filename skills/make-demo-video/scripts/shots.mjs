@@ -188,7 +188,7 @@ function textFullIn(scene, fx, transition) {
  * @param opts.defaultBeat 分鏡表沒寫 beat 時用的一拍秒數（剪法 meta.json 的 defaults.beat）
  * @returns { scenes, rows, problems, beat }：scenes 是低階分鏡（每一幕帶 row＝原本第幾句），rows 是每一句的起點與長度，beat 是實際用的一拍秒數
  */
-export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAULT_BEAT } = {}) {
+export function expandShots(board, { anchorsOf = () => null, pageOf = () => null, defaultBeat = DEFAULT_BEAT } = {}) {
   const problems = [];
   let beat = board.beat === undefined ? defaultBeat : board.beat;
   if (!isBeat(beat)) {
@@ -239,6 +239,17 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
     // below 是手機從哪裡開始捲（from，或上一句的字在這張截圖上的位置）：同一段字出現好幾次時從那裡往下找。
     // 挑不出來（沒有起點、或重複的都在起點上面）時記下來，給 lintShots 提醒。
     const anchorNotes = [];
+    // to 對到的錨點（resolve 回傳的位置 → 錨點）：手機幕記下 look（錨點佔截圖的比例、捲到 to 的關鍵格時間），
+    // 給算出來的畫面檢查量「停住時看不看得到這段字」（inspect.mjs）
+    const hits = new WeakMap();
+    const lookAt = (pos, text, img, at) => {
+      const hit = pos && hits.get(pos);
+      const page = pageOf(img);
+      if (!hit?.box || !(page?.width > 0) || !(page?.height > 0)) return undefined;
+      const [x, y, w, h] = hit.box;
+      const r4 = (v) => Math.round(v * 10000) / 10000;
+      return { text, at, box: [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map(r4) };
+    };
     const resolve = (text, { img = s.image, list = anchors, below = null, field = "to" } = {}) => {
       if (text == null) return null;
       if (!list) {
@@ -258,7 +269,9 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
         else if (below == null) anchorNotes.push(`${where}，會捲到 ${hit.y}；寫 from 指定從哪段字往下找，或換一段只出現一次的字`);
         else if (all.every((a) => a.y < below)) anchorNotes.push(`${where}，都在起點 ${below} 上面，手機會往回捲到 ${hit.y}；換一段在起點下面的字，或改 from`);
       }
-      return { a: hit.y };
+      const pos = { a: hit.y };
+      hits.set(pos, hit);
+      return pos;
     };
 
     let tone = s.tone || def.tone || "base";
@@ -318,13 +331,16 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
       const afterList = anchorsOf(s.after);
       const afterBelow = s.from ? findAnchor(afterList, s.from)?.y ?? null : null;
       const pos = resolve(s.to, { below: s.from ? matchStart?.a : null }) || (s.from ? matchStart : null) || top;
-      const afterPos = s.to ? resolve(s.to, { img: s.after, list: afterList, below: afterBelow }) || pos : pos;
+      // 切換後找不到 to 時沿用前半的位置捲，但不記 look：那是前一張截圖的錨點
+      const afterHit = s.to ? resolve(s.to, { img: s.after, list: afterList, below: afterBelow }) : null;
+      const afterPos = afterHit || pos;
       const a = round(seconds * 0.4);
       // 前後兩半都慢慢往下捲，而且斜切那一刻兩張圖停在同一個位置，看起來是同一個畫面變了色。
       out = [
-        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...nudge(pos, 0.012) }] },
-        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...nudge(afterPos, 0.012) }, { at: 1, ...nudge(afterPos, 0.04) }] },
+        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...nudge(pos, 0.012) }], look: lookAt(pos, s.to, s.image, 0) },
+        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...nudge(afterPos, 0.012) }, { at: 1, ...nudge(afterPos, 0.04) }], look: lookAt(afterHit, s.to, s.after, 0) },
       ];
+      for (const half of out) if (!half.look) delete half.look;
     } else {
       const to = resolve(s.to, { below: matchStart?.a });
       let keys;
@@ -344,8 +360,9 @@ export function expandShots(board, { anchorsOf = () => null, defaultBeat = DEFAU
         const from = matchStart || top;
         keys = [{ at: 0, ...from }, { at: 0.45, ...(to || from) }, { at: 1, ...(to || from) }];
       }
-      out = [{ kind: "phone", seconds, tone, transition, ...common, image: s.image, scroll: keys, phoneIn: s.shot === "cta" ? "zoomin" : undefined }];
+      out = [{ kind: "phone", seconds, tone, transition, ...common, image: s.image, scroll: keys, phoneIn: s.shot === "cta" ? "zoomin" : undefined, look: lookAt(to, s.to, s.image, keys.find((k) => to && k.a === to.a)?.at) }];
       if (!out[0].phoneIn) delete out[0].phoneIn;
+      if (!out[0].look) delete out[0].look;
     }
 
     scenes.push(...out);
