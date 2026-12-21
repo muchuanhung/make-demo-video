@@ -67,8 +67,22 @@ test("跨鏡頭銜接：intro 的手機先停在上一句出現的位置，後�
   assert.equal(keys[0].a, 0.02);
   // 前 45% 只慢慢捲一點點（不是死停，也不是馬上捲走）
   assert.ok(keys[1].at >= 0.4);
-  assert.ok(keys[1].a > 0.02 && keys[1].a < 0.05, JSON.stringify(keys));
+  assert.deepEqual(keys[1], { at: 0.45, a: 0.02, sh: 0.06 }, "慢慢捲照螢幕高度，截圖多長都捲一樣多");
   assert.equal(keys.at(-1).a, 0.24);
+});
+
+test("feature、content 開頭的慢慢捲也照螢幕高度：從銜接的位置往下捲一點，不跟著截圖長度變", () => {
+  const { scenes } = expand([
+    { shot: "hook", heading: "把想法\n做成真的。" },
+    { shot: "intro", heading: "洪睦筌", image: "home-dark.png", to: "做過一些有意思的事" },
+    { shot: "feature", heading: "做過一些有意思的事", image: "home-dark.png" },
+    { shot: "content", heading: "做過一些有意思的事", image: "home-dark.png" },
+  ]);
+  // 第二格跟起點同一個位置，只多往下捲幾個螢幕高度
+  const { at: _a, ...feature } = scenes[2].scroll[0];
+  const { at: _c, ...content } = scenes[3].scroll[0];
+  assert.deepEqual(scenes[2].scroll[1], { at: 0.3, ...feature, sh: 0.04 });
+  assert.deepEqual(scenes[3].scroll[1], { at: 0.15, ...content, sh: 0.02 });
 });
 
 test("狀態切換：一句話展開成兩幕（切換前、斜切到切換後），第二幕的字已經在畫面上", () => {
@@ -148,8 +162,8 @@ test("狀態切換不自動銜接上一句（避免停在前一張作品卡的�
   ]);
   assert.equal(scenes[1].scroll[0].y, 0);
   // 斜切那一刻兩張圖停在同一個位置，之後繼續慢慢捲
-  assert.equal(scenes[1].scroll.at(-1).y, scenes[2].scroll[0].y);
-  assert.ok(scenes[2].scroll.at(-1).y > scenes[2].scroll[0].y);
+  assert.deepEqual(scenes[1].scroll.at(-1), { at: 1, y: 0, sh: 0.04 });
+  assert.deepEqual(scenes[2].scroll.map(({ y, sh }) => ({ y, sh })), [{ y: 0, sh: 0.04 }, { y: 0, sh: 0.12 }], "慢慢捲照螢幕高度，截圖多長都捲一樣多");
 });
 
 test("單頁網站：同一張長圖、捲到差不多的位置才警告", () => {
@@ -244,7 +258,7 @@ test("重複的錨點：狀態切換後的截圖用它自己的 from 位置往�
     { shot: "toggle", heading: "切換深淺色", image: "dup.png", after: "dup-after.png", from: "Main features", to: "AI assistant" },
   ]);
   assert.equal(scenes[1].scroll[0].a, 0.649);
-  assert.equal(scenes[2].scroll[0].a, round3(0.35 + 0.012));
+  assert.deepEqual(scenes[2].scroll[0], { at: 0, a: 0.35, sh: 0.04 }, "切換後從自己的 from 位置開始，慢慢捲照螢幕高度");
 });
 
 test("作品卡：寫了 align: center 就帶給 player（卡片與字整組置中），沒寫就不帶", () => {
