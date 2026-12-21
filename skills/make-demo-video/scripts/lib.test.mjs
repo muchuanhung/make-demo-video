@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadStoryboard, cutDefaultBeat, fullPageSlices, openCommand, openFile } from "./lib.mjs";
+import { loadStoryboard, cutDefaultBeat, fullPageSlices, openCommand, openFile, outputSize } from "./lib.mjs";
 import { EventEmitter } from "node:events";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -251,4 +251,35 @@ test("openFile：不支援的平台不呼叫任何指令", () => {
   const { spawn, calls } = fakeSpawn();
   assert.equal(openFile("/tmp/demo.html", { platform: "aix", spawn, warn: () => {} }), false);
   assert.equal(calls.length, 0);
+});
+
+test("outputSize：預設 720 照版面尺寸；1080 時把短邊放大到 1080，版面不變只調像素密度", () => {
+  const wide = { width: 1280, height: 720 }, tall = { width: 720, height: 1280 }, square = { width: 1080, height: 1080 };
+  assert.deepEqual(outputSize(undefined, wide), { size: 720, scale: 1, width: 1280, height: 720 });
+  assert.deepEqual(outputSize("1080", wide), { size: 1080, scale: 1.5, width: 1920, height: 1080 });
+  assert.deepEqual(outputSize(undefined, tall, 1080), { size: 1080, scale: 1.5, width: 1080, height: 1920 });
+  // 1:1 本來就是 1080×1080，兩種一樣
+  assert.deepEqual(outputSize(1080, square), { size: 1080, scale: 1, width: 1080, height: 1080 });
+  assert.deepEqual(outputSize(720, square), { size: 720, scale: 1, width: 1080, height: 1080 });
+});
+
+test("outputSize：命令列優先於分鏡表；不是 720／1080 時擋下並說明", () => {
+  const wide = { width: 1280, height: 720 };
+  assert.equal(outputSize("720", wide, 1080).scale, 1);
+  assert.equal(outputSize(undefined, wide, 1080).scale, 1.5);
+  for (const bad of ["4k", "", 480, 1440, "1080p"]) assert.throws(() => outputSize(bad, wide), /size 只能是 720 或 1080/);
+});
+
+test("分鏡表的 size：寫 1080 可以讀出來，寫錯時讀分鏡表就擋下", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-size-"));
+  try {
+    const file = path.join(dir, "storyboard.json");
+    const scenes = [{ kind: "title", seconds: 2, heading: "標題" }];
+    await writeFile(file, JSON.stringify({ size: 1080, scenes }));
+    assert.equal((await loadStoryboard(file)).size, 1080);
+    await writeFile(file, JSON.stringify({ size: "4k", scenes }));
+    await assert.rejects(loadStoryboard(file), /size 只能是 720 或 1080/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
