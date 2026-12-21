@@ -238,7 +238,7 @@ node <skill>/scripts/render.mjs --storyboard <out>/storyboard.json --style <風�
 
 算圖預設同時開好幾個瀏覽器分頁一起截圖（照 CPU 核心數，最多 8 個；`render.mjs` 與 `signature.mjs render` 都一樣）。記憶體吃緊時加 `--pages 1`，改回一格一格算。
 
-GIF 預設橫式 640 寬、直式 360 寬、每秒 12 格；超過 5 MB 時 render.mjs 會提醒，照它給的參數重跑就好。完成後會印出 MP4、GIF、結果頁的路徑，並用系統預設的程式自動打開結果頁（macOS 用 open、Windows 用 explorer、Linux 用 xdg-open；打不開時只印提醒，不影響算圖）。算圖成功就直接回報，不要再抽格、截圖或讀影片檢查（render.mjs 已經驗過分鏡表，使用者正在看結果頁）。最後的回覆保持短，前三步已經講過的不要重複：
+GIF 預設橫式 640 寬、直式 360 寬、每秒 12 格、128 色；超過 5 MB 時 render.mjs 會提醒，照它給的參數重跑就好（先 `--gif-colors 64`，還不夠再縮寬度和張數）。完成後會印出 MP4、GIF、結果頁的路徑，並用系統預設的程式自動打開結果頁（macOS 用 open、Windows 用 explorer、Linux 用 xdg-open；打不開時只印提醒，不影響算圖）。算圖成功就直接回報，不要再抽格、截圖或讀影片檢查（render.mjs 已經驗過分鏡表，使用者正在看結果頁）。最後的回覆保持短，前三步已經講過的不要重複：
 
 ```text
 ④ 算圖｜docs/demo/demo.mp4、demo.gif，13.6 秒 → 結果頁已打開（加了 --no-open 時改寫結果頁的路徑）

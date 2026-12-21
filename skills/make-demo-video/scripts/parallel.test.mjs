@@ -142,6 +142,23 @@ test("shootFrames：進度交給 onProgress，不直接寫 stdout（node --test 
   assert.deepEqual(seen, [0, 50]);
 });
 
+test("shootFrames：預設截 JPEG（品質 92）；format: \"png\" 時用 Chrome 的快速 PNG（optimizeForSpeed），照分頁設定的尺寸裁切", async () => {
+  const written = [];
+  const sink = () => new Writable({ write(chunk, enc, cb) { written.push(chunk.toString()); cb(); } });
+  const seen = [];
+  const cdp = { send: async (method, o) => { seen.push([method, o]); return { data: Buffer.from("png!").toString("base64") }; } };
+  // 招牌片先開分頁再改尺寸：不帶 clip 時 CDP 會截到視窗實際大小（例如 720×1193），所以照 viewportSize 裁
+  const pages = [{ evaluate: async () => {}, screenshot: async (o) => { seen.push(o); return Buffer.from("jpg!"); }, viewportSize: () => ({ width: 720, height: 1280 }), context: () => ({ newCDPSession: async () => cdp }) }];
+  await shootFrames({ pages, count: 1, sub: 1, fps: 1, timeAt: () => 0, stdin: sink() });
+  await shootFrames({ pages, count: 2, sub: 1, fps: 1, timeAt: () => 0, stdin: sink(), format: "png" });
+  assert.deepEqual(seen, [
+    { type: "jpeg", quality: 92 },
+    ["Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip: { x: 0, y: 0, width: 720, height: 1280, scale: 1 } }],
+    ["Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip: { x: 0, y: 0, width: 720, height: 1280, scale: 1 } }],
+  ]);
+  assert.deepEqual(written, ["jpg!", "png!", "png!"]);
+});
+
 test("explainPipeError：EPIPE 時等 ffmpeg 結束，改丟 ffmpeg 自己的錯誤訊息", async () => {
   const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
   await assert.rejects(explainPipeError(epipe, Promise.resolve([1, null]), () => "x/demo.mp4: Is a directory\n"), /^Error: ffmpeg 失敗：\nx\/demo\.mp4: Is a directory/);

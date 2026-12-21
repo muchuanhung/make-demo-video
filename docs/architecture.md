@@ -91,9 +91,10 @@ flowchart TD
   load --> build[lib.mjs buildPlayer<br/>分鏡表、風格、截圖 base64、cameraRuntime<br/>全部內嵌進一個 HTML]
   style[style.json 或內建風格] --> build
   build --> html[demo.player.html]
-  html --> render[render.mjs<br/>逐格 seek t → 截 JPEG → ffmpeg stdin]
+  html --> render[render.mjs<br/>逐格 seek t → 截 PNG（只出 MP4 時截 JPEG）→ ffmpeg stdin]
   html --> frames[frames.mjs<br/>每幕一格縮圖＋lint.json，給面板]
-  render --> mp4[demo.mp4] --> gif[demo.gif]
+  render --> mp4[demo.mp4]
+  render --> gifsrc[GIF 中間檔<br/>同一個 ffmpeg 分一路，無損] --> gif[demo.gif]
   render --> page[result-page.mjs<br/>demo.html 結果頁]
 ```
 
@@ -104,6 +105,7 @@ flowchart TD
 - **錯誤和提醒分兩層**：`loadStoryboard` 遇到錯誤會丟出例外，擋下算圖；`lintShots` 和攝影機檢查只回傳提醒，例如字停不夠久、相鄰兩幕太像。提醒交給 Claude 修，`check.mjs` 只跑這一層，不開瀏覽器，一秒內完成。
 - **動態模糊**：`--motion-blur N` 讓每格拍 N 張再用 ffmpeg 的 `tmix` 平均，但子格不跨過換幕，硬切才不會疊影。
 - **多分頁平行算圖**（`parallel.mjs`）：同一個瀏覽器開 `--pages` 個分頁（預設照 CPU 核心數，最多 8 個），第 i 格固定交給第 i % N 個分頁，算好照順序寫進 ffmpeg。截圖大多在等瀏覽器的下一次畫面更新，多開分頁能把等待疊起來。實測（1280×720，一般剪法）：只量截圖時 8 個分頁的吞吐量 Mac（M4 Pro）約 3.8 倍、GitHub Actions 4 核機器約 2.7 倍；整支算圖（含開瀏覽器與 ffmpeg）在 Mac 上 weather-board 24 秒的片從 17.5 秒變 4.1 秒、操作示範範例從 24.0 秒變 4.5 秒。固定分配是因為 Chrome 放大截圖時的點陣化會受那個分頁先前畫過哪些格影響（最多差 6/255）：分配固定，重算時這些差異不會跟著變，只剩分頁同時點陣化偶發的 1/255。一格一格算（`--pages 1`）重算時本來也偶有細微差異（weather-board 實測 PSNR 52 dB 以上），所以兩種都不保證逐格位元相同。
+- **GIF 不從 MP4 轉**（`encode.mjs`）：算圖的 ffmpeg 把截圖分成兩路，一路壓 MP4，另一路縮成 GIF 的寬度和張數、用 ffv1 無損存成中間檔（放在系統暫存資料夾裡用 `mkdtemp` 開的私人資料夾，Linux 共用的 `/tmp` 才不會被別人先放連結），算完再轉 GIF，網點用最細的 bayer（`bayer_scale=5`）。從 MP4 轉時每格都帶著有損壓縮的細微雜訊，GIF「只重畫有變的區塊」（`diff_mode=rectangle`）幾乎省不了；預設粗細的網點則讓平面介面的色塊壓不下去、字邊長出顆粒；完全不加網點，大片漸層又會一圈一圈的色階。最細的 bayer 網點只加在調色盤裡沒有的顏色上，色塊和字一樣乾淨，漸層只鋪一層很淡的網點，檔案比完全不加多 3–10%。所以要做 GIF 時截圖改用 PNG：JPEG 的雜訊一樣會讓 GIF 變大。PNG 用 Chrome 的 `optimizeForSpeed`，像素跟一般 PNG 完全一樣，一張約 17 ms，比 Playwright 的 JPEG（約 34 ms）還快，只是檔案比較大。CDP 截圖要帶 `clip`：招牌片是先開分頁再改尺寸，不帶的話會截到視窗實際的大小。PNG 沒有色彩標記，MP4 要自己標成 BT.601（`bt470bg`），播放器才不會當成 BT.709 解碼。實測（2026-12，Mac M4 Pro）：三支 16:9 快速導覽 GIF 小 15–19%、算圖多 0.6–1.2 秒；weather-board 小 25%；招牌片 showreel（60fps、每格 3 張子格）小 13%，算圖從 18.4 秒變 23.5 秒左右，多約三成。GIF 太大時用 `--gif-colors 64` 再小兩成左右，漸層的網點會粗一點。
 - **音軌**：只有口述簡報有（旁白），其他剪法輸出無聲 MP4。
 
 ### 口述簡報（narrated-slides）
