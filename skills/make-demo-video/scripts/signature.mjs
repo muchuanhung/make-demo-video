@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
 import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit, layoutSizeProblem } from "./lib.mjs";
+import { readingUnits, holdNeeded } from "./shots.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
 import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, removeGifSource } from "./encode.mjs";
@@ -50,7 +51,9 @@ export function signatureProblems(sig, scriptText) {
   const script = squash(scriptText);
   for (const line of sig.lines || []) {
     if (!script.includes(squash(line.text))) out.push(`關鍵句「${line.text}」不在 script.md 裡（要一字不差）`);
-    if (!(line.to - line.from >= 0.5 - 1e-6)) out.push(`關鍵句「${line.text}」完整出現只有 ${(line.to - line.from).toFixed(2)} 秒，至少要 0.5 秒`);
+    // 停多久照字數算（跟快節奏導覽同一個算法：0.5 秒＋每秒 6 個字）
+    const units = readingUnits(line.text), need = holdNeeded(units);
+    if (!(line.to - line.from >= need - 1e-6)) out.push(`關鍵句「${line.text}」完整出現只有 ${(line.to - line.from).toFixed(2)} 秒，${units} 個字要停 ${need.toFixed(2)} 秒才讀得完`);
     if (line.from < 0 || line.to > sig.duration) out.push(`關鍵句「${line.text}」的時間超出影片長度`);
   }
   return out;

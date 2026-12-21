@@ -35,7 +35,7 @@ export function expandWalk(s, { seconds, beat, prev, row, say }) {
       return [page({ start: { to: s.to, zoom }, camera: [{ at: r(seconds * 0.15), dur: r(seconds * 0.7), to: s.to, zoom: 1 }] })];
 
     case "home":
-      // 首頁鋪滿、頁首開始，攝影機只有慢慢推近的漂移；產品名或標語前半落在畫面下方
+      // 首頁鋪滿、頁首開始，攝影機停住讓人讀標語；產品名或標語前半落在畫面下方
       return [page({ start: { x: 0.5, y: 0, zoom: 1 }, caption: s.heading })];
 
     case "seek":

@@ -128,15 +128,34 @@ try {
         if (seen.has(key)) continue;
         seen.add(key);
         // 一般的字量字本身的範圍（區塊元素的框常常比字寬很多，螢光筆會劃到字外面）；按鈕、連結量整個元素（點哪裡都算）
+        // 字排成幾行也記下來：算出來的畫面檢查用它算一行多高（框的高度除以行數）
         let b = r;
+        let lines = 1;
         if (!click && !hint) {
           const range = document.createRange();
           range.selectNodeContents(n);
           const t = range.getBoundingClientRect();
           if (t.width && t.height) b = t;
+          // 只量字本身（文字節點）的框，不量元素的框（徽章的 padding、行內圖示會把一行撐高）。
+          // 一個框跟已經有的某一行上下重疊超過兩者較矮那個的一半，就是同一行：大小字混排、上下標、粗體都算同一行。
+          // 直排的字（writing-mode: vertical-*）不分行，只會少報、不會誤報。
+          const rows = [];
+          const walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+          for (let tn = walk.nextNode(); tn; tn = walk.nextNode()) {
+            if (!tn.textContent.trim()) continue;
+            const tr = document.createRange();
+            tr.selectNodeContents(tn);
+            for (const c of tr.getClientRects()) {
+              if (!c.width || !c.height) continue;
+              const row = rows.find((l) => Math.min(l.bottom, c.bottom) - Math.max(l.top, c.top) > Math.min(l.bottom - l.top, c.height) / 2);
+              if (row) { row.top = Math.min(row.top, c.top); row.bottom = Math.max(row.bottom, c.bottom); }
+              else rows.push({ top: c.top, bottom: c.bottom });
+            }
+          }
+          lines = /vertical/.test(getComputedStyle(n).writingMode) ? 1 : Math.max(1, rows.length);
         }
         const box = [b.left + window.scrollX, b.top + window.scrollY, b.width, b.height].map(Math.round);
-        out.push({ text, y, box, ...(click ? { click: true } : {}) });
+        out.push({ text, y, box, ...(click ? { click: true } : {}), ...(lines > 1 ? { lines } : {}) });
       }
       const width = document.documentElement.scrollWidth;
       return { width, height, scale: window.devicePixelRatio, anchors: out.sort((a, b) => a.y - b.y) };

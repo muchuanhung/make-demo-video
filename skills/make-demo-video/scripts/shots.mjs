@@ -18,22 +18,27 @@ export const TIMING = {
   pill: 0.15,
   kicker: 0.08,
   animDelay: { zoom: 0.18, blur: 0.12 }, // 這兩種轉場先讓前一幕走，新一幕的動畫晚一點開始
-  readable: 0.5, // 標題完整出現後至少要停的秒數（字少時）
-  readPerUnit: 0.06, // 字多時：每個字（英文、數字一個詞算一個）完整出現後要停的秒數，12 字約 0.72 秒（參考影片 9 字停 0.56 秒）
+  // 標題完整出現後要停多久：先 readBase 秒看到字，再每秒讀 readRate 個字（英文、數字一個詞算一個）。12 字停 2.5 秒。
+  // 參考影片 9 字只停 0.56 秒，第一次看的人讀不完；市場競品是每秒 4.5 字（12 字 3.2 秒），這裡取每秒 6 字，快節奏還在。
+  readBase: 0.5,
+  readRate: 6,
   extraWeight: 0.5, // 小標、標籤、膠囊（stat 還有副標 sub）是輔助資訊，閱讀量算一半
   stat: { numAt: 0.1, count: 0.9, labelAt: 0.35, subGap: 0.2, subDur: 0.4 }, // stat：數字從 numAt 開始跳、跳 count 秒；說明那行 labelAt 進場；sub 在說明最後一行之後 subGap 秒進場、進場 subDur 秒
 };
 
+// 快節奏的節奏上限：照 TIMING 的停留時間，一般長度（6 字左右）的標題一幕約 2 秒，平均落在 1–2.5 秒。
+const PACE = { max: 3.5, avg: 2.5 };
+
 export const SHOTS = {
-  hook: { label: "開場標語", beats: 3, kind: "title", tone: "accent", fx: "rise" },
+  hook: { label: "開場標語", beats: 5, kind: "title", tone: "accent", fx: "rise" },
   intro: { label: "介紹", beats: 5, kind: "phone", tone: "invert", fx: "blur", needs: ["image"] },
-  card: { label: "作品卡", beats: 3, kind: "card", fx: "blur" },
-  toggle: { label: "狀態切換", beats: 4, kind: "phone", fx: "rise", needs: ["image", "after"] },
+  card: { label: "作品卡", beats: 5, kind: "card", fx: "blur" },
+  toggle: { label: "狀態切換", beats: 5, kind: "phone", fx: "rise", needs: ["image", "after"] },
   feature: { label: "功能標註", beats: 5, kind: "phone", tone: "base", fx: "blur", needs: ["image"] },
-  content: { label: "內容頁", beats: 4, kind: "phone", tone: "invert", fx: "rise", layout: "left", needs: ["image"] },
-  cta: { label: "號召行動", beats: 3, kind: "phone", tone: "base", fx: "rise", layout: "big", needs: ["image"] },
+  content: { label: "內容頁", beats: 5, kind: "phone", tone: "invert", fx: "rise", layout: "left", needs: ["image"] },
+  cta: { label: "號召行動", beats: 5, kind: "phone", tone: "base", fx: "rise", layout: "big", needs: ["image"] },
   outro: { label: "結尾", beats: 5, kind: "outro", tone: "accent", fx: "blur" },
-  stat: { label: "數字", beats: 4, kind: "stat", tone: "invert", fx: "rise", needs: ["value"] },
+  stat: { label: "數字", beats: 6, kind: "stat", tone: "invert", fx: "rise", needs: ["value"] },
   // 口述簡報：秒數跟著旁白走（loadStoryboard 先讀音檔算好 seconds、itemsAt、subs），beats 用不到
   "slide-title": { label: "標題頁", beats: 8, kind: "title", tone: "accent", fx: "rise", narrated: true },
   "slide-points": { label: "條列頁", beats: 12, kind: "points", tone: "base", fx: "rise", narrated: true, needs: ["items"] },
@@ -135,10 +140,6 @@ export function findAnchor(anchors, text, { below } = {}) {
 const round = (x) => Math.round(x * 1000) / 1000;
 // 捲動位置往下挪一段（錨點或截圖比例都可以）：沒寫 to 時，intro 捲到哪裡。
 const nudge = (p, d) => (p.a != null ? { a: round(p.a + d) } : { y: round((p.y ?? 0) + d) });
-// 手機「停住」時其實要慢慢捲（完全不動的畫面會像當掉），捲的量照螢幕高度（關鍵格的 sh），不照截圖高度：
-// 截圖很長時照比例捲，停在螢幕上方 22% 的字會被捲出去。最多捲 0.12，字最後停在螢幕上方約 10%，在動態島下面。
-const DRIFT = { intro: 0.06, feature: 0.04, content: 0.02, toggle: 0.04, toggleAfter: 0.12 };
-const drift = (p, sh) => ({ ...p, sh });
 const lineCount = (text) => String(text ?? "").split("\n").length;
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g;
@@ -152,7 +153,7 @@ export function readingUnits(...texts) {
 
 /** 標題完整出現後要停多久才讀得完（秒）。 */
 export function holdNeeded(units) {
-  return Math.round(Math.max(TIMING.readable, units * TIMING.readPerUnit) * 100) / 100;
+  return Math.round((TIMING.readBase + units / TIMING.readRate) * 100) / 100;
 }
 
 function defaultTransition(shot, prevShot, index) {
@@ -252,7 +253,9 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       if (!hit?.box || !(page?.width > 0) || !(page?.height > 0)) return undefined;
       const [x, y, w, h] = hit.box;
       const r4 = (v) => Math.round(v * 10000) / 10000;
-      return { text, at, box: [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map(r4) };
+      const box = [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map(r4);
+      // 換行的字：畫面檢查用行數換算一行多高
+      return { text, at, box, ...(hit.lines > 1 ? { lines: hit.lines } : {}) };
     };
     const resolve = (text, { img = s.image, list = anchors, below = null, field = "to" } = {}) => {
       if (text == null) return null;
@@ -339,10 +342,10 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       const afterHit = s.to ? resolve(s.to, { img: s.after, list: afterList, below: afterBelow }) : null;
       const afterPos = afterHit || pos;
       const a = round(seconds * 0.4);
-      // 前後兩半都慢慢往下捲，而且斜切那一刻兩張圖停在同一個位置，看起來是同一個畫面變了色。
+      // 前後兩半都停在同一個位置不捲（捲動中的字讀不清楚），斜切那一刻看起來是同一個畫面變了色。
       out = [
-        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...drift(pos, DRIFT.toggle) }], look: lookAt(pos, s.to, s.image, 0) },
-        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...drift(afterPos, DRIFT.toggle) }, { at: 1, ...drift(afterPos, DRIFT.toggleAfter) }], look: lookAt(afterHit, s.to, s.after, 0) },
+        { kind: "phone", seconds: a, tone: s.tone || "invert", transition, ...common, image: s.image, scroll: [{ at: 0, ...pos }, { at: 1, ...pos }], look: lookAt(pos, s.to, s.image, 0) },
+        { kind: "phone", seconds: round(seconds - a), tone: s.afterTone || "base", transition: "wipe", settled: true, ...common, image: s.after, scroll: [{ at: 0, ...afterPos }, { at: 1, ...afterPos }], look: lookAt(afterHit, s.to, s.after, 0) },
       ];
       for (const half of out) if (!half.look) delete half.look;
     } else {
@@ -350,15 +353,17 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       let keys;
       if (s.shot === "intro") {
         const from = matchStart || top;
-        // 前 45% 從銜接的位置慢慢開始捲（讓人看清楚上一句也在這裡），後半加速捲到 to
+        // 前 45% 停在銜接的位置（讓人看清楚上一句也在這裡），後半捲到 to 停住
         const end = to || nudge(from, 0.1);
-        keys = [{ at: 0, ...from }, { at: 0.45, ...drift(from, DRIFT.intro) }, { at: 0.95, ...end }, { at: 1, ...end }];
+        keys = [{ at: 0, ...from }, { at: 0.45, ...from }, { at: 0.95, ...end }, { at: 1, ...end }];
       } else if (s.shot === "feature") {
         const from = matchStart || top;
-        keys = [{ at: 0, ...from }, { at: 0.3, ...drift(from, DRIFT.feature) }, { at: 1, ...(to || { y: 0.3 }) }];
+        // 85% 就捲到 to 停住：播放器的緩動最後一段幾乎不動，一路捲到最後一格的話，to 的字只有 0.2 秒算停住
+        const end = to || { y: 0.3 };
+        keys = [{ at: 0, ...from }, { at: 0.3, ...from }, { at: 0.85, ...end }, { at: 1, ...end }];
       } else if (s.shot === "content") {
         const from = matchStart || top;
-        keys = [{ at: 0, ...from }, { at: 0.15, ...drift(from, DRIFT.content) }, { at: 0.9, ...(to || { y: 0.15 }) }, { at: 1, ...(to || { y: 0.15 }) }];
+        keys = [{ at: 0, ...from }, { at: 0.15, ...from }, { at: 0.9, ...(to || { y: 0.15 }) }, { at: 1, ...(to || { y: 0.15 }) }];
       } else {
         // cta：很快捲到聯絡區，停住
         const from = matchStart || top;
@@ -401,7 +406,7 @@ export function lintShots({ rows, beat }) {
   const seenLayout = {};
   rows.forEach((r, i) => {
     for (const note of r.anchorNotes || []) say(i, `${name(i)}：${note}`);
-    // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3 秒、平均 1–1.8 秒）；它的檢查在 camera.mjs。
+    // 操作示範的鏡頭不套快節奏的規則（一個鏡頭最長 3.5 秒、平均 1–2.5 秒）；它的檢查在 camera.mjs。
     // 只檢查 burst 的第一刀有沒有落在拍點上：burst 從拍點開始，才跟前後幾幕的節奏一致
     // 口述簡報：一頁的長度跟著旁白走，不套快節奏的規則；只看條列不要太多
     if (r.narrated) {
@@ -426,15 +431,18 @@ export function lintShots({ rows, beat }) {
       return;
     }
     const prev = rows[i - 1];
+    // 讀得完要幾秒（湊滿整拍）：字多的標題照這個停，就算超過 PACE.max 也不說太長，不然「加拍」和「太長」兩個提醒會互相打架
+    let readFit = 0;
     if (r.fullIn != null) {
       // 停多久照字數算：字越多停越久；小標、標籤、副標算一半
       const left = round(r.seconds - r.fullIn);
       const units = (r.units ?? 0) + (r.extraUnits ?? 0) * TIMING.extraWeight;
       const need = holdNeeded(units);
+      readFit = Math.ceil((r.fullIn + need) / beat - 1e-6) * beat;
       if (left < need - 1e-6) {
         const add = Math.max(1, Math.ceil((need - left) / beat - 1e-6));
         const what = r.extraUnits ? `${r.units} 個字加上小標、標籤、副標` : `${r.units} 個字`;
-        say(i, `${name(i)}：標題完整出現後只停 ${Math.max(0, left).toFixed(2)} 秒，${units > TIMING.readable / TIMING.readPerUnit ? `${what}要停 ${need.toFixed(2)} 秒才讀得完` : `至少要 ${need} 秒`}；加 ${add} 拍（beats +${add}）或刪字`);
+        say(i, `${name(i)}：標題完整出現後只停 ${Math.max(0, left).toFixed(2)} 秒，${what}要停 ${need.toFixed(2)} 秒才讀得完；加 ${add} 拍（beats +${add}）或刪字`);
       }
     }
     // 一幕只講一件事：字太多就算停得夠久，快節奏也消化不了
@@ -452,14 +460,14 @@ export function lintShots({ rows, beat }) {
     if (r.linked === false) {
       say(i, `${name(i)}：手機畫面上找不到「${String(r.heading).replace(/\n/g, "")}」，畫面沒有對應這句話；用 to 指定截圖上對應的那段字`);
     }
-    if (r.shot && r.shot !== "outro" && r.seconds > 3) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 3 秒`);
+    if (r.shot && r.shot !== "outro" && r.seconds > Math.max(PACE.max, readFit) + 1e-6) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 ${PACE.max} 秒（字多的標題可以停到讀完為止）`);
     toneRun = prev && prev.tone && prev.tone === r.tone ? toneRun + 1 : 1;
     if (r.tone && toneRun > 3) say(i, `${name(i)}：連續 ${toneRun} 幕都是 ${r.tone} 底色，換一個 tone 讓節奏有起伏`);
   });
   const shots = rows.filter((r) => r.shot && !r.walk && !r.narrated);
   if (shots.length) {
     const avg = shots.reduce((sum, r) => sum + r.seconds, 0) / shots.length;
-    if (avg > 1.8) say(null, `平均一個鏡頭 ${avg.toFixed(1)} 秒，太慢；快節奏平均 1–1.8 秒（刪字讓每幕短一點、減少拍數，或在 ① 選短一點的秒數）`);
+    if (avg > PACE.avg) say(null, `平均一個鏡頭 ${avg.toFixed(1)} 秒，太慢；快節奏平均 1–${PACE.avg} 秒（刪字讓每幕短一點、減少拍數，或在 ① 選短一點的秒數）`);
   }
   return out;
 }

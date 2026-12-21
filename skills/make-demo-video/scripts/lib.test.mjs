@@ -127,7 +127,7 @@ test("beat：沒寫時照剪法 meta.json 的 defaults.beat，沒有剪法時用
     assert.equal((await load({ cut: "fast-tour" })).beat, 0.4);
     const walk = await load({ cut: "walkthrough" });
     assert.equal(walk.beat, 0.5);
-    assert.equal(walk.duration, 1.5); // hook 3 拍 × 0.5
+    assert.equal(walk.duration, 2.5); // hook 5 拍 × 0.5
     assert.equal((await load({ cut: "walkthrough", beat: 0.4 })).beat, 0.4);
     assert.equal((await load({ cut: "no-such-cut" })).beat, 0.4); // 名字合法、但 cuts/ 底下沒有這包
     assert.equal((await load({ cut: "../walkthrough" })).beat, 0.4); // 不讀剪法資料夾以外的檔案

@@ -52,7 +52,7 @@ test("expandShots：八個模板都展開成 page 幕（收尾是結尾幕），
   // 收尾用橫搖接進來，不放 QR code
   assert.equal(scenes.at(-1).transition, "pan");
   assert.equal(scenes.at(-1).qr, false);
-  // 快節奏導覽的規則（一個鏡頭最長 3 秒、平均太慢）不套用
+  // 快節奏導覽的規則（一個鏡頭最長 3.5 秒、平均太慢）不套用
   assert.deepEqual(lintShots({ rows, beat: 0.5 }), []);
 });
 

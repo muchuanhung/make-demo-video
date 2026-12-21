@@ -85,12 +85,14 @@ test("README、README.zh-TW 剪法表的「預設」列跟各剪法 meta.json �
   }
 });
 
-test("面板的 SHOTS 跟 shots.mjs 的 SHOTS 一樣：每個鏡頭都有、名字相同；旁白頁（narrated）都是 slide- 開頭，面板的 isNarrated 才認得出來", { skip }, () => {
+test("面板的 SHOTS 跟 shots.mjs 的 SHOTS 一樣：每個鏡頭都有、名字和預設拍數相同；旁白頁（narrated）都是 slide- 開頭，面板的 isNarrated 才認得出來", { skip }, () => {
   // 面板寫法：hook: { label: '開場標語', … } 或 'slide-title': { label: '標題頁', … }
   const start = panel.indexOf("const SHOTS");
   const body = panel.slice(start, panel.indexOf("\n}\n", start));
-  const fromPanel = Object.fromEntries([...body.matchAll(/^\s*'?([a-z-]+)'?: \{ label: '([^']+)'/gm)].map((m) => [m[1], m[2]]));
-  const fromSkill = Object.fromEntries(Object.entries(SHOTS).map(([id, def]) => [id, def.label]));
+  // 預設拍數也要一樣（旁白頁除外）：面板沒寫拍數的幕照它算秒數、按 ＋／− 從它加減
+  const fromPanel = Object.fromEntries([...body.matchAll(/^\s*'?([a-z-]+)'?: \{ label: '([^']+)'(?:, beats: (\d+))?/gm)].map((m) => [m[1], [m[2], m[3] === undefined ? undefined : Number(m[3])]]));
+  // 旁白頁的長度跟著旁白走，面板不記拍數
+  const fromSkill = Object.fromEntries(Object.entries(SHOTS).map(([id, def]) => [id, [def.label, def.narrated ? undefined : def.beats]]));
   assert.deepEqual(fromPanel, fromSkill);
   assert.match(panel, /const isNarrated = \(shot: string\) => shot\.startsWith\('slide-'\)/, "面板照 slide- 開頭認旁白頁");
   for (const [id, def] of Object.entries(SHOTS)) assert.equal(id.startsWith("slide-"), Boolean(def.narrated), `${id}：narrated 跟 slide- 開頭要一致`);

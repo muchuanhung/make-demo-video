@@ -52,6 +52,12 @@ test("lookProblems：to 的字露出不到九成時說是捲過頭、還沒捲�
   // 動態島不跟著 phoneScale 縮：手機縮很小時，停在螢幕上方的字會被它蓋住
   assert.match(at(rect(820, 50, 1000, 80), { island: rect(900, 45, 1000, 70) })[0], /有 37% 被手機的動態島蓋住；調大 phoneScale 或換 layout/);
   assert.deepEqual(at(rect(820, 50, 1000, 80), { island: rect(900, 45, 1000, 52) }), [], "只碰到一點點不算");
+  // 字太小：一行的高度低於 14px 就提醒（只提醒，不擋）；換行的字用行數換算一行多高
+  assert.match(at(rect(820, 200, 1000, 211))[0], /to「定價方案」在畫面上一行只有 11px 高，看不清楚；layout 改 big 推近、調大 phoneScale，或 to 換成大一點的字/);
+  assert.deepEqual(at(rect(820, 200, 1000, 214)), [], "14px 剛好可以");
+  assert.match(at(rect(820, 200, 1000, 213.8))[0], /一行只有 13px 高/, "差一點點也不要印成 14px，看起來像 14 也被擋");
+  assert.match(lookProblems({ look: rect(820, 200, 1000, 224), screen, frame, covers: [] }, { ...where, lines: 2 })[0], /一行只有 12px 高/);
+  assert.match(at(rect(820, -10, 1000, 2))[0], /捲過頭了/, "看不到時先說看不到，不說字小");
   assert.deepEqual(lookProblems(null, where), [], "量不到（截圖沒載好）時不提醒");
 });
 
@@ -97,12 +103,14 @@ async function fakePage(dir, name, h, anchors) {
 test("frames.mjs：算出來的畫面有問題時併進 lint.json，幕號照分鏡表；捲到頁尾的 cta 不誤報；另存轉場總表；render.mjs 算圖前也印出來", opts, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "mdv-inspect-"));
   try {
-    // 很長的手機截圖（390×12000）：toggle 切換後照螢幕高度慢慢捲，to 的字到最後一格還在螢幕裡（#76）；頁尾的字給 cta
+    // 很長的手機截圖（390×12000）：toggle 切換後停住不動，to 的字到最後一格還在螢幕裡（#76）；頁尾的字給 cta
     await fakePage(dir, "long", 12000, [["中間的段落", 6000], ["頁尾聯絡我們", 11000]]);
     await fakePage(dir, "page", 4000, [["中間的段落", 2000]]);
     // 藏在網頁左邊外面的字（輪播的上一張）
     const hidden = JSON.parse(await readFile(path.join(dir, "page.json"), "utf8"));
     hidden.anchors.push({ text: "藏在左邊的字", y: 0.3, box: [-300, 1200, 200, 30] });
+    // 排成兩行的字：框有 30px 高，一行只剩一半，縮進手機後太小
+    hidden.anchors.push({ text: "排成兩行的段落", y: 0.6, box: [20, 2400, 200, 30], lines: 2 });
     await writeFile(path.join(dir, "page.json"), JSON.stringify(hidden));
     const board = path.join(dir, "storyboard.json");
     await writeFile(board, JSON.stringify({ scenes: [
@@ -118,6 +126,7 @@ test("frames.mjs：算出來的畫面有問題時併進 lint.json，幕號照分
       { shot: "hook", heading: "很長的標語第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行\n第九行" },
       // 終端機視窗名稱很長：text-overflow: ellipsis 是刻意截斷，不提醒
       { kind: "terminal", seconds: 1, name: "一個非常非常長的終端機視窗名稱".repeat(6), lines: [{ text: "npm test" }] },
+      { shot: "feature", heading: "兩行的字", image: "page.png", to: "排成兩行的段落" },
     ] }));
     const out = path.join(dir, "frames");
     const { stdout } = await run("node", [path.join(here, "frames.mjs"), "--storyboard", board, "--style", "studio", "--out", out]);
@@ -128,6 +137,8 @@ test("frames.mjs：算出來的畫面有問題時併進 lint.json，幕號照分
     assert.ok(lint.some((w) => w.row === 4 && /^第 5 幕（feature）.*to「藏在左邊的字」只露出 0%，這段字在網頁左右兩邊/.test(w.message)), all);
     assert.equal(lint.filter((w) => w.row === 5 && /to「藏在左邊的字」/.test(w.message)).length, 1, "toggle 兩個半幕都看不到時只提醒一次：" + all);
     assert.ok(lint.some((w) => w.row === 6 && /^第 7 幕（hook）.*「很長的標語第一行」跑出畫面上面/.test(w.message)), all);
+    assert.ok(lint.some((w) => w.row === 8 && /^第 9 幕（feature）.*to「排成兩行的段落」在畫面上一行只有 1\dpx 高/.test(w.message)), "錨點記了幾行，一行的高度要除下去：" + all);
+    assert.ok(!msgs.some((m) => /一行只有/.test(m) && !/排成兩行的段落/.test(m)), "一行的字夠大時不提醒：" + all);
     assert.ok(!msgs.some((m) => /頁尾聯絡我們|終端機視窗名稱|第 3 幕/.test(m)), "cta 停好後看得到、ellipsis、停在螢幕上方 22% 的字都不提醒：" + all);
     assert.match(stdout, /這段字在網頁左右兩邊/);
     const sheet = PNG.sync.read(readFileSync(path.join(out, "transitions.png")));
@@ -142,19 +153,21 @@ test("frames.mjs：算出來的畫面有問題時併進 lint.json，幕號照分
   }
 });
 
-test("toggle 切換後的慢慢捲照螢幕高度：截圖 12000 和 3000 高都只往下捲約 0.08 個螢幕，最後一格 to 的字還在螢幕裡、沒被動態島蓋住；手機縮很小時提醒動態島", opts, async () => {
+test("快速導覽的手機停住時不動：toggle 切換後、沒有關鍵格的手機幕都不捲，最後一格 to 的字還在螢幕裡、沒被動態島蓋住；to 在頁面最頂端時提醒動態島，手機縮很小時提醒字太小", opts, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "mdv-toggle-"));
   const browser = await launchBrowser();
   try {
-    await fakePage(dir, "long", 12000, [["中間的段落", 6000]]);
+    await fakePage(dir, "long", 12000, [["頂端的標誌", 4], ["中間的段落", 6000]]);
     await fakePage(dir, "short", 3000, [["中間的段落", 1500]]);
     const file = path.join(dir, "storyboard.json");
     await writeFile(file, JSON.stringify({ scenes: [
       { shot: "toggle", heading: "長的", image: "long.png", after: "long.png", to: "中間的段落" },
       { shot: "toggle", heading: "短的", image: "short.png", after: "short.png", to: "中間的段落" },
       { shot: "toggle", heading: "小手機", image: "long.png", after: "long.png", to: "中間的段落", phoneScale: 0.5 },
-      // 直接寫 kind: phone、沒有關鍵格：播放器預設的慢慢捲也照螢幕高度
+      // 直接寫 kind: phone、沒有關鍵格：播放器預設也停在原地
       { kind: "phone", seconds: 2, image: "long.png" },
+      // 頁面最頂端的字捲不上去，停在螢幕最上面，被動態島蓋住
+      { shot: "feature", heading: "頂端", image: "long.png", to: "頂端的標誌" },
     ] }));
     const board = await loadStoryboard(file);
     await writeFile(path.join(dir, "p.html"), await buildPlayer(board, await loadStyle("studio")));
@@ -178,12 +191,13 @@ test("toggle 切換後的慢慢捲照螢幕高度：截圖 12000 和 3000 高都
     };
     for (const [index, name] of [[1, "12000 高"], [3, "3000 高"]]) {
       const d = await scrolled(index);
-      assert.ok(d > 0.07 && d < 0.09, `${name}：切換後捲了 ${d.toFixed(3)} 個螢幕高度，要約 0.08`);
+      assert.ok(Math.abs(d) < 0.001, `${name}：切換後捲了 ${d.toFixed(3)} 個螢幕高度，停住時要完全不動`);
       assert.deepEqual(await endLook(index), [], `${name}：最後一格 to 的字要整段露出`);
     }
-    assert.match((await endLook(5))[0] ?? "", /被手機的動態島蓋住/, "phoneScale 0.5：動態島不跟著縮，要提醒");
+    assert.match((await endLook(5))[0] ?? "", /一行只有 \d+px 高，看不清楚/, "phoneScale 0.5：截圖縮成一半，字太小要提醒");
+    assert.match((await endLook(7))[0] ?? "", /被手機的動態島蓋住/, "頁面最頂端的字停在動態島底下，要提醒");
     const plain = await scrolled(6);
-    assert.ok(plain > 0.1 && plain < 0.13, `沒有關鍵格的手機幕捲了 ${plain.toFixed(3)} 個螢幕高度，要約 0.12`);
+    assert.ok(Math.abs(plain) < 0.001, `沒有關鍵格的手機幕捲了 ${plain.toFixed(3)} 個螢幕高度，停住時要完全不動`);
   } finally {
     await browser.close();
     await rm(dir, { recursive: true, force: true });

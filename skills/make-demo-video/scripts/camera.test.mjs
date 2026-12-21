@@ -60,7 +60,7 @@ test("clampCamera：推近後畫面不能超出截圖", () => {
   assert.equal(clampCamera({ x: 0.5, y: 0.5, z: 9 }, frame, page).z, 4);
 });
 
-test("planCamera：沒寫開場時從頁首、整頁寬開始；空檔自動補漂移", () => {
+test("planCamera：沒寫開場時從頁首、整頁寬開始；空檔停住不動（操作示範停住時完全不動）", () => {
   const { keys, end, problems, warnings } = plan({ camera: [] });
   assert.deepEqual(problems, []);
   assert.deepEqual(warnings, []);
@@ -68,17 +68,18 @@ test("planCamera：沒寫開場時從頁首、整頁寬開始；空檔自動補�
   assert.equal(keys[0].z, 1);
   near(keys[0].y, 0.5 * (720 / 2560));
   assert.equal(keys[1].ease, "drift");
-  near(end.z, 1 + DRIFT_PER_SECOND * 4);
+  assert.equal(DRIFT_PER_SECOND, 0);
+  assert.deepEqual([end.x, end.y, end.z], [keys[0].x, keys[0].y, keys[0].z], "停住時攝影機不動");
 });
 
-test("planCamera：推近到錨點的中心，前後的空檔是漂移，下一個運鏡從漂移後的位置開始", () => {
+test("planCamera：推近到錨點的中心，前後的空檔停住不動，下一個運鏡從停住的位置開始", () => {
   const { keys, problems } = plan({ camera: [{ at: 1, dur: 1, to: "複製連結", zoom: 2 }] });
   assert.deepEqual(problems, []);
   assert.deepEqual(keys.map((k) => [k.t, k.ease]), [[0, undefined], [1, "drift"], [2, "move"], [4, "drift"]]);
   near(keys[2].x, 640 / 1280);
   near(keys[2].y, 1300 / 2560);
   near(keys[2].z, 2);
-  near(keys[1].z, 1 + DRIFT_PER_SECOND);
+  assert.equal(keys[1].z, 1, "運鏡前的空檔不推近");
 });
 
 test("planCamera：接上一幕的最後一格", () => {
@@ -189,8 +190,9 @@ test("planCursor：接上一幕的游標（畫面上的位置不變），最後�
   const s = toScreen(keys[0], cameraAt(cam, 0), frame, page);
   near(s.x, 0.3);
   near(s.y, 0.4);
-  // 攝影機一直慢慢推近，游標貼在網頁上，所以最後在畫面上的位置會往外一點點
-  assert.ok(Math.abs(end.x - 0.3) < 0.02 && end.x < 0.3);
+  // 停住時攝影機不動，游標最後還在畫面上同一個位置
+  near(end.x, 0.3);
+  near(end.y, 0.4);
 });
 
 test("planCursor：兩個點擊太近、點擊時攝影機在動、目標不在畫面裡都提醒", () => {
@@ -245,7 +247,7 @@ test("planMarks：找不到字、沒寫 to、超出這一幕就擋下來", () =>
 test("planMarks：劃的時候攝影機在動、劃完看不到、停不夠讀完都提醒", () => {
   assert.match(marksOf({ camera: [{ at: 0.8, dur: 1, zoom: 1.5 }], marks: [{ at: 1, to: "複製連結" }] }).warnings.join(), /攝影機正在運鏡/);
   assert.match(marksOf({ camera: [{ at: 0, dur: 0.5, zoom: 3 }], marks: [{ at: 1, to: "高雄市" }] }).warnings.join(), /劃完時「高雄市」不在畫面裡/);
-  assert.match(marksOf({ marks: [{ at: 3.3, to: "複製連結" }] }).warnings.join(), /劃完只剩 0.3 秒.*要停 0.5 秒/);
+  assert.match(marksOf({ marks: [{ at: 3.3, to: "複製連結" }] }).warnings.join(), /劃完只剩 0.3 秒.*「複製連結」要停 1.17 秒才讀得完/);
 });
 
 // 按了之後的截圖：頁面高度不一樣（即時資料多了一行），「已複製」比「複製連結」窄、位置一樣
