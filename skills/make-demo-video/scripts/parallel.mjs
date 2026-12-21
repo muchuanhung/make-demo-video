@@ -84,14 +84,17 @@ export async function orderedPool({ count, workers, window = workers * 2, run, e
 export const printProgress = (percent) => process.stdout.write(`\r算圖中 ${percent}%`);
 
 /**
- * 用 pages 這幾個分頁算 count 格、每格 sub 張子格，照順序把 JPEG 寫進 stdin（ffmpeg）。
+ * 用 pages 這幾個分頁算 count 格、每格 sub 張子格，照順序把截圖寫進 stdin（ffmpeg）。
+ * format 預設 JPEG；要做 GIF 時用 PNG（見 encode.mjs）。PNG 走 CDP 的 optimizeForSpeed：壓縮得鬆一點、像素跟一般 PNG 相同，
+ * 截得比 Playwright 的 PNG 和 JPEG 都快（實測見 docs/architecture.md）。
+ * CDP 截圖要帶 clip：分頁開好後才改尺寸時（招牌片），不帶 clip 會截到視窗實際的大小，不是設定的尺寸。
  * timeAt(i, j) 是第 i 格第 j 張子格要 seek 到的秒數；每個剪法的快門規則不同，由呼叫的人決定。
  * onProgress(percent) 每算完一秒的畫面呼叫一次；印不印、印到哪裡由呼叫的人決定。
  * @param {{ pages: import("playwright-core").Page[], count: number, sub: number, fps: number,
  *   timeAt: (i: number, j: number) => number, stdin: import("node:stream").Writable,
- *   onProgress?: (percent: number) => void }} opts
+ *   onProgress?: (percent: number) => void, format?: "jpeg" | "png" }} opts
  */
-export async function shootFrames({ pages, count, sub, fps, timeAt, stdin, onProgress = () => {} }) {
+export async function shootFrames({ pages, count, sub, fps, timeAt, stdin, onProgress = () => {}, format = "jpeg" }) {
   // ffmpeg 先結束時，stdin 可能晚一點才冒出 EPIPE（沒人接會讓程式整個崩掉），也可能直接被關掉、什麼錯誤都沒有。
   // 錯誤先記下來，下一次寫入前丟出；監聽一直掛著，算完之後才冒出來的錯誤由呼叫的人看 ffmpeg 結束碼回報。
   let broken = null;
@@ -103,13 +106,19 @@ export async function shootFrames({ pages, count, sub, fps, timeAt, stdin, onPro
     stdin.on("drain", done);
     stdin.on("close", done);
   });
+  const shoot = await Promise.all(pages.map(async (page) => {
+    if (format !== "png") return () => page.screenshot({ type: "jpeg", quality: 92 });
+    const cdp = await page.context().newCDPSession(page);
+    const clip = { x: 0, y: 0, ...page.viewportSize(), scale: 1 };
+    return async () => Buffer.from((await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip })).data, "base64");
+  }));
   await orderedPool({
     count, workers: pages.length,
     run: async (w, i) => {
       const shots = [];
       for (let j = 0; j < sub; j++) {
         await pages[w].evaluate((t) => window.seek(t), timeAt(i, j));
-        shots.push(await pages[w].screenshot({ type: "jpeg", quality: 92 }));
+        shots.push(await shoot[w]());
       }
       return shots;
     },

@@ -2,7 +2,7 @@
 // 招牌片（cuts/signature）的工具：Claude 寫好 reel.html 之後用它檢查、出每拍縮圖、算圖。
 // 用法：
 //   node signature.mjs beats  <out>/reel.html [--script <out>/script.md]   每拍一張縮圖＋自動檢查（沒過時結束碼 1）
-//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--no-gif] [--no-open]
+//   node signature.mjs render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--no-gif] [--no-open]
 import { readFile, writeFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -15,6 +15,7 @@ import QRCode from "qrcode";
 import { parseArgs, launchBrowser, openFile } from "./lib.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
+import { encodeArgs, gifArgs, gifColorsOrExit, frameFormat, gifSourcePath, removeGifSource } from "./encode.mjs";
 
 // ---------- 檢查（純函式，測試直接呼叫） ----------
 
@@ -354,7 +355,7 @@ export function resultLook(sig, look, scriptText) {
   };
 }
 
-async function render(htmlFile, args, pages) {
+async function render(htmlFile, args, pages, colors) {
   const dir = path.dirname(htmlFile);
   const fps = Number(args.fps || 60);
   const sub = Number(args["motion-blur"] || 3);
@@ -363,15 +364,17 @@ async function render(htmlFile, args, pages) {
   const { browser, page, s: sig, errors } = await openReel(htmlFile);
   const look = await page.evaluate(reelLook).catch(() => null);
   const mp4 = path.join(dir, "demo.mp4");
+  const gif = args["no-gif"] ? null : path.join(dir, "demo.gif");
+  const gifSource = gif && (await gifSourcePath());
+  const format = frameFormat(Boolean(gif));
   try {
     if (errors.length || !sig) throw new Error("reel.html 打不開：" + (errors.join("；") || "沒有 window.SIGNATURE"));
     if (await page.evaluate(() => typeof window.renderAudio === "function")) console.log("reel.html 的 renderAudio 已不使用（不再加配樂），輸出無聲影片。");
-    const ff = spawn(ffmpegPath, [
-      "-y", "-loglevel", "error",
-      "-f", "image2pipe", "-framerate", String(fps * sub), "-c:v", "mjpeg", "-i", "-",
-      ...(sub > 1 ? ["-vf", `tmix=frames=${sub},select='eq(mod(n\\,${sub})\\,${sub - 1})',setpts=N/(${fps}*TB)`, "-r", String(fps)] : []),
-      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart", mp4,
-    ], { stdio: ["pipe", "ignore", "pipe"] });
+    const ff = spawn(ffmpegPath, encodeArgs({
+      fps, sub, format, mp4,
+      mp4Args: ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart"],
+      gif: gif && { source: gifSource, width: sig.width > sig.height ? 640 : 360, fps: 12 },
+    }), { stdio: ["pipe", "ignore", "pipe"] });
     let err = "";
     ff.stderr.on("data", (d) => (err += d));
     const closed = once(ff, "close");
@@ -383,7 +386,7 @@ async function render(htmlFile, args, pages) {
     if (failed.length) throw new Error("reel.html 打不開：" + failed.join("；"));
     // 招牌片沒有硬切，子格取滿一格（360 度快門）
     await shootFrames({
-      pages: [page, ...extra.map((x) => x.page)], count: frames, sub, fps, stdin: ff.stdin, onProgress: printProgress,
+      pages: [page, ...extra.map((x) => x.page)], count: frames, sub, fps, stdin: ff.stdin, onProgress: printProgress, format,
       timeAt: (i, j) => Math.max(0, (i + (j - (sub - 1)) / sub) / fps),
     }).catch((e) => explainPipeError(e, closed, () => err));
     ff.stdin.end();
@@ -391,14 +394,19 @@ async function render(htmlFile, args, pages) {
     if (code !== 0) throw ffmpegError(code, signal, err);
     printProgress(100);
     process.stdout.write("\n");
+  } catch (e) {
+    if (gifSource) await removeGifSource(gifSource);
+    throw e;
   } finally {
     await browser.close();
   }
-  let gif = null;
-  if (!args["no-gif"]) {
-    gif = path.join(dir, "demo.gif");
-    const width = sig.width > sig.height ? 640 : 360;
-    await run(["-y", "-loglevel", "error", "-i", mp4, "-vf", `fps=12,scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`, gif]);
+  // 先關瀏覽器再轉 GIF
+  if (gif) {
+    try {
+      await run(gifArgs(gifSource, gif, { colors }));
+    } finally {
+      await removeGifSource(gifSource);
+    }
   }
   console.log(`完成，花了 ${((Date.now() - started) / 1000).toFixed(1)} 秒（影片 ${sig.duration} 秒、${fps}fps、每格 ${sub} 個子格、${opened} 個分頁）`);
   console.log(`MP4   ${mp4}`);
@@ -421,12 +429,12 @@ async function main() {
   const args = parseArgs(process.argv.slice(2), ["no-gif", "no-open"]);
   const [cmd, html] = args._;
   if (!["beats", "render"].includes(cmd) || !html) {
-    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--no-gif] [--no-open]");
+    console.error("用法：node signature.mjs beats <out>/reel.html [--script <out>/script.md]｜render <out>/reel.html [--fps 60] [--motion-blur 3] [--pages 8] [--gif-colors 128] [--no-gif] [--no-open]");
     process.exit(2);
   }
   const htmlFile = path.resolve(html);
   if (cmd === "beats") await beats(htmlFile, path.resolve(args.script || path.join(path.dirname(htmlFile), "script.md")));
-  else await render(htmlFile, args, pageCountOrExit(args.pages));
+  else await render(htmlFile, args, pageCountOrExit(args.pages), gifColorsOrExit(args["gif-colors"]));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
