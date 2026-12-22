@@ -281,6 +281,9 @@ body[data-decor="paper"] .scene::before {
   width: 0.9rem;
   background: radial-gradient(circle, var(--backdrop) 0.4rem, transparent 0.42rem) center 18% / 100% 33% repeat-y;
 }
+/* App 截圖鋪滿整個畫面，不縮成歪的紙卡（heading 的位置照整個畫面算） */
+body[data-decor="paper"] .scene.is-app { inset: 0; box-shadow: none; transform: none; }
+body[data-decor="paper"] .scene.is-app::before { display: none; }
 body[data-decor="scanlines"] #stage::after {
   content: "";
   position: absolute;
@@ -502,6 +505,11 @@ body[data-align="left"] .scene.is-stat h2 { font-size: 3rem; font-weight: 900; }
 /* page 幕的字（操作示範的產品名、標語前半）：左下角的大字，底下墊一塊跟網站同色的卡、1px 細線，蓋在網頁上也讀得清楚 */
 .scene.is-page .caption { left: 3rem; right: auto; bottom: 3rem; width: auto; text-align: left; padding: 0; z-index: 2; }
 .scene.is-page .caption span { font: 700 2.8rem/1.15 var(--font-display); letter-spacing: -0.01em; padding: 0.7rem 1.3rem; border-radius: 0.6rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+/* App 截圖：scripts/app-layout.mjs 挑角落（data-at），大小照那裡的 CAP 估，改字級、內距、邊距要一起改 */
+.scene.is-page .caption[data-at] { max-width: calc(100% - 6rem); }
+.scene.is-page .caption[data-at] span { white-space: pre-line; }
+.scene.is-page .caption[data-at$="right"] { left: auto; right: 3rem; }
+.scene.is-page .caption[data-at^="top"] { top: 3rem; bottom: auto; }
 /* 網址膠囊：網址前一個重點色的點（互動才用重點色）；pg-pill 是從按鈕長成網址的那一個 */
 .url.dot::before { content: ""; display: inline-block; width: 0.55em; height: 0.55em; margin-right: 0.55em; border-radius: 50%; background: var(--accent); vertical-align: 0.05em; }
 .pg-pill { position: absolute; z-index: 5; display: none; box-sizing: border-box; overflow: hidden; white-space: nowrap; display: flex; align-items: center; justify-content: center; margin: 0; }

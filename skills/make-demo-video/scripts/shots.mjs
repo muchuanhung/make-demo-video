@@ -1,8 +1,9 @@
 // 鏡頭模板（shot）：分鏡表的每一幕挑一個模板、填內容，這裡把它展開成播放器看得懂的低階分鏡。
 // 模板包好了文字效果、底色、轉場、手機怎麼捲，Claude 只要選模板、寫字、指定錨點，品質才穩。
 // 也負責自動檢查（lintShots）：可讀時間、相鄰兩幕太像、畫面沒對上這句話、節奏太慢。
-// 操作示範剪法的八個模板在 walkthrough.mjs（展開成 page 幕，檢查在 camera.mjs）。
+// 操作示範剪法的八個模板在 walkthrough.mjs（展開成 page 幕，檢查在 camera.mjs）；App 截圖的兩個在 app-shot.mjs。
 import { WALK_SHOTS, expandWalk } from "./walkthrough.mjs";
+import { APP_SHOTS, expandApp } from "./app-shot.mjs";
 
 /** 分鏡表沒寫 beat、也沒有剪法（cut）可以查預設時，一拍用幾秒。 */
 export const DEFAULT_BEAT = 0.4;
@@ -18,6 +19,7 @@ export const TIMING = {
   pill: 0.15,
   kicker: 0.08,
   animDelay: { zoom: 0.18, blur: 0.12 }, // 這兩種轉場先讓前一幕走，新一幕的動畫晚一點開始
+  push: 0.33, // push 轉場幾秒（player.js 的 TRANSITIONS）
   // 標題完整出現後要停多久：先 readBase 秒看到字，再每秒讀 readRate 個字（英文、數字一個詞算一個）。12 字停 2.5 秒。
   // 參考影片 9 字只停 0.56 秒，第一次看的人讀不完；市場競品是每秒 4.5 字（12 字 3.2 秒），這裡取每秒 6 字，快節奏還在。
   readBase: 0.5,
@@ -55,6 +57,7 @@ export const SHOTS = {
   "slide-quote": { label: "引言頁", beats: 12, kind: "quote", tone: "base", fx: "rise", narrated: true, limited: true, needs: ["by"] },
   // 使用者自己的簡報：一頁一張圖（import-deck.mjs 從 PDF 轉出來），整頁一起出現
   "slide-image": { label: "整頁簡報", beats: 12, kind: "image", tone: "base", fx: "rise", narrated: true, needs: ["image"] },
+  ...APP_SHOTS,
   ...WALK_SHOTS,
 };
 const PHONE_SHOTS = new Set(["intro", "toggle", "feature", "content", "cta"]);
@@ -96,7 +99,7 @@ export function parseProgress(value) {
 }
 
 // 比對用：拿掉空白、標點、**粗體** 記號，英文轉小寫。
-const norm = (text) => String(text ?? "").replace(/\*\*/g, "").replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
+export const norm = (text) => String(text ?? "").replace(/\*\*/g, "").replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
 
 // 錨點跟這段字有多符合，分三級：完全相同 > 錨點包含這段字（錨點越短越好）> 這段字包含錨點（錨點越長越好，只對到片段）；0 是不符合
 const TIER = 1e6;
@@ -262,6 +265,37 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       return;
     }
     const prevShot = raw[i - 1]?.shot || null;
+    if (def.app) {
+      // App 截圖：鋪滿畫面推近，停住的時間要夠讀 to（算一半，跟手機上的字一樣掃一眼）
+      if ((board.aspect ?? "16:9") !== "16:9") problems.push(`${where}：App 截圖鏡頭只做 16:9；其他比例改用手機鏡頭或作品卡`);
+      for (const img of [s.image, s.after]) {
+        const page = img && pageOf(img);
+        if (page?.height > page?.width) problems.push(`${where}：${img} 是直的截圖，鋪滿橫式畫面只看得到一小段；手機 App 的截圖改用手機鏡頭（intro、feature、content、cta）`);
+      }
+      const transition = s.transition || defaultTransition(s.shot, prevShot, i);
+      const anchorNotes = [];
+      for (const [field, img, texts] of [["click", s.image, s.click], ["to", s.shot === "app-click" ? s.after : s.image, s.to]]) {
+        for (const text of [].concat(texts ?? [])) {
+          const all = anchorMatches(img && anchorsOf(img), text);
+          if (all.length > 1) anchorNotes.push(`${field}「${text}」在 ${img} 有 ${all.length} 個地方符合（${all.map((a) => a.text).join("、")}），會用「${findAnchor(anchorsOf(img), text).text}」；寫完整的字指定是哪一個`);
+        }
+      }
+      const app = expandApp(s, {
+        seconds, beat, prev: raw[i - 1], row: i, transition,
+        delay: i ? TIMING.animDelay[transition] || 0 : 0, cover: i && transition === "push" ? TIMING.push : 0, // 第一幕播放器一律硬切
+        say: (m) => problems.push(`${where}：${m}`), note: (m) => anchorNotes.push(m),
+      });
+      scenes.push(...app.scenes);
+      rows.push({
+        start, seconds, shot: s.shot, heading: s.heading, image: s.image, linked: null, views: app.views,
+        fullIn: app.fullIn, units: readingUnits(s.heading), extraUnits: 0,
+        to: [].concat(s.to ?? []).join("、"), holdAt: app.holdAt, toUnits: readingUnits(s.to),
+        ...(anchorNotes.length ? { anchorNotes } : {}),
+      });
+      start = round(start + seconds);
+      prevCardTone = null;
+      return;
+    }
     // 換鏡頭交棒：上一幕手機停在 to，下一幕從那段字在畫面上的位置接下去（播放器量位置）。
     // stat 的數字就寫在上一幕 to 對到的字裡（「50+ data sources」→ value「50+」）時，那個數字放大成這一幕的數字（iris 從那裡展開）；
     // 對不上、或錨點檔沒記數字的位置，就照原本的轉場。
@@ -515,6 +549,16 @@ export function lintShots({ rows, beat }) {
         say(i, `${name(i)}：手機捲到 to 之後只停 ${hold.toFixed(2)} 秒，「${r.to}」要停 ${need.toFixed(2)} 秒才看得清楚；加 ${add} 拍（beats +${add}），或 to 換成短一點的字`);
       }
     }
+    if (r.holdAt != null) {
+      // App 截圖：推近到 to 之後停多久。運鏡的秒數固定，加的拍數全部變成停住的時間
+      const hold = round(r.seconds - r.holdAt);
+      const need = holdNeeded(r.toUnits * TIMING.extraWeight);
+      readFit = Math.max(readFit, Math.ceil((r.holdAt + need) / beat - 1e-6) * beat);
+      if (hold < need - 1e-6) {
+        const add = Math.max(1, Math.ceil((need - hold) / beat - 1e-6));
+        say(i, `${name(i)}：推近到 to 之後只停 ${Math.max(0, hold).toFixed(2)} 秒，「${r.to}」要停 ${need.toFixed(2)} 秒才看得清楚；加 ${add} 拍（beats +${add}），或 to 換成短一點的字`);
+      }
+    }
     if (r.tapNeeds) {
       const add = Math.max(1, Math.ceil((r.tapNeeds - r.seconds) / beat - 1e-6));
       say(i, `${name(i)}：「${r.to}」是按鈕或連結，但時間不夠演點一下；加 ${add} 拍（beats +${add}）就會點，不用點就寫 "tap": false`);
@@ -534,13 +578,14 @@ export function lintShots({ rows, beat }) {
     if (r.linked === false) {
       say(i, `${name(i)}：手機畫面上找不到「${String(r.heading).replace(/\n/g, "")}」，畫面沒有對應這句話；用 to 指定截圖上對應的那段字`);
     }
-    if (r.shot && r.shot !== "outro" && r.seconds > Math.max(PACE.max, readFit) + 1e-6) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 ${PACE.max} 秒（字多的標題、手機上的字可以停到讀完為止）`);
+    if (r.shot && r.shot !== "outro" && r.seconds > Math.max(PACE.max * (r.views ?? 1), readFit) + 1e-6) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 ${PACE.max * (r.views ?? 1)} 秒（字多的標題、手機上的字可以停到讀完為止）`);
     toneRun = prev && prev.tone && prev.tone === r.tone ? toneRun + 1 : 1;
     if (r.tone && toneRun > 3) say(i, `${name(i)}：連續 ${toneRun} 幕都是 ${r.tone} 底色，換一個 tone 讓節奏有起伏`);
   });
   const shots = rows.filter((r) => r.shot && !r.walk && !r.narrated);
   if (shots.length) {
-    const avg = shots.reduce((sum, r) => sum + r.seconds, 0) / shots.length;
+    // app-click 一幕看兩張截圖，算兩個鏡頭
+    const avg = shots.reduce((sum, r) => sum + r.seconds, 0) / shots.reduce((sum, r) => sum + (r.views ?? 1), 0);
     if (avg > PACE.avg) say(null, `平均一個鏡頭 ${avg.toFixed(1)} 秒，太慢；快節奏平均 1–${PACE.avg} 秒（刪字讓每幕短一點、減少拍數，或在 ① 選短一點的秒數）`);
   }
   return out;

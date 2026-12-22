@@ -8,6 +8,8 @@ import QRCode from "qrcode";
 import { PNG } from "pngjs";
 import { expandShots, lintShots, findAnchor, DEFAULT_BEAT, isBeat, BEAT_RULE } from "./shots.mjs";
 import { planCamera, planCursor, planMarks, planPresses, cameraRuntime, handoffRect } from "./camera.mjs";
+import { APP_SHOTS } from "./app-shot.mjs";
+import { finishApp } from "./app-layout.mjs";
 import { attachNarration, isSlide } from "./narration.mjs";
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
@@ -173,7 +175,13 @@ export async function loadStoryboard(file) {
       else if (mime) images[p.after] = `data:${mime};base64,${(await readFile(file)).toString("base64")}`;
     }
   }
-  const cameraWarnings = planPages(scenes, { pageMap, frame: { w: size[0], h: size[1] }, beat: expanded.beat, problems, dir });
+  const frame = { w: size[0], h: size[1] };
+  const cameraWarnings = planPages(scenes, { pageMap, frame, beat: expanded.beat, problems, dir });
+  const appWarnings = problems.length ? [] : finishApp(scenes, {
+    pageOf: (img) => pageMap.get(img), frame, findAnchor,
+    sameImage: (a, b) => sameImage(path.resolve(dir, a), path.resolve(dir, b)),
+    outputWidth: outputSize(undefined, { width: size[0], height: size[1] }, board.size).width,
+  });
   // 這個格式（標題以「：」結尾、一條一行「- 」開頭）面板的 errorLine 靠它接上第一條，lib.test.mjs 有測
   if (problems.length) throw new Error("分鏡表有問題：\n- " + problems.join("\n- "));
   return {
@@ -183,7 +191,7 @@ export async function loadStoryboard(file) {
     scenes,
     images,
     rows: expanded.rows,
-    warnings: [...narration.missing, ...narration.warnings, ...lintShots(expanded), ...cameraWarnings],
+    warnings: [...narration.missing, ...narration.warnings, ...lintShots(expanded), ...cameraWarnings, ...appWarnings],
     // 每段旁白在片中第幾秒開始（render.mjs 混音用）；narrationMissing 不是空的就不能算圖
     narration: narration.clips.map((c) => ({ file: c.file, at: round3(expanded.rows[c.row].start + c.at) })),
     narrationMissing: narration.missing,
@@ -214,7 +222,7 @@ function planPages(scenes, { pageMap, frame, beat, problems, dir }) {
     const where = `第 ${scene.row + 1} 幕（page）`;
     const data = pageMap.get(scene.image);
     if (!data?.width || !data?.height) {
-      problems.push(`${where}：${scene.image} 沒有新版錨點檔（要有頁面寬高與 box）；用 capture.mjs --full 重新截圖`);
+      problems.push(`${where}：${scene.image} 沒有新版錨點檔（要有頁面寬高與 box）；${scene.shot in APP_SHOTS ? "用 label-image.mjs 標出截圖上的字" : "用 capture.mjs --full 重新截圖"}`);
       prevEnd = null;
       prevCursor = null;
       return;
@@ -304,6 +312,20 @@ function looksSame(fileA, rectA, fileB, rectB) {
   const va = sampleLuma(a, rectA), vb = sampleLuma(b, rectB);
   const diff = va.reduce((sum, v, i) => sum + Math.abs(v - vb[i]), 0) / va.length;
   return diff < 0.01;
+}
+
+// 兩張截圖整張比：每 3 個像素取一個，不一樣的不到 0.05% 就算同一張。讀不到圖時當作不一樣。
+function sameImage(fileA, fileB) {
+  if (fileA === fileB) return true;
+  const a = readPng(fileA), b = readPng(fileB);
+  if (!a || !b || a.width !== b.width || a.height !== b.height) return false;
+  let n = 0, diff = 0;
+  for (let y = 0; y < a.height; y += 3) for (let x = 0; x < a.width; x += 3) {
+    const k = (y * a.width + x) * 4;
+    n++;
+    if (Math.abs(a.data[k] - b.data[k]) + Math.abs(a.data[k + 1] - b.data[k + 1]) + Math.abs(a.data[k + 2] - b.data[k + 2]) > 24) diff++;
+  }
+  return diff / n < 0.0005;
 }
 
 /** 自動檢查的提醒，印給 Claude 看（不擋算圖）。 */
