@@ -23,6 +23,8 @@ export const TIMING = {
   readBase: 0.5,
   readRate: 6,
   extraWeight: 0.5, // 小標、標籤、膠囊（stat 還有副標 sub）是輔助資訊，閱讀量算一半
+  phoneSettle: 0.5, // 手機進場、轉場至少這麼久才停好（從這一幕的動畫開始算）；畫面檢查（inspect.mjs）也用
+  tap: { after: 0.2, rest: 0.5 }, // 手機停在能點的 to：停好 after 秒後按下去，這一幕至少還要有 rest 秒（光圈淡掉的時間）；放不下就不點
   stat: { numAt: 0.1, count: 0.9, labelAt: 0.35, subGap: 0.2, subDur: 0.4 }, // stat：數字從 numAt 開始跳、跳 count 秒；說明那行 labelAt 進場；sub 在說明最後一行之後 subGap 秒進場、進場 subDur 秒
 };
 
@@ -329,6 +331,7 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
 
     let out;
     let toAt = null;
+    let tapNeeds = null; // to 能點但時間放不下時，這一幕要幾秒才會點
     if (def.narrated) {
       const extra = {};
       if (s.shot === "slide-number" && s.value != null) {
@@ -408,6 +411,17 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       toAt = to ? keys.find((k) => k.a === to.a)?.at ?? null : null;
       out = [{ kind: "phone", seconds, tone, transition, ...common, image: s.image, scroll: keys, phoneIn: s.shot === "cta" ? "zoomin" : undefined, look: lookAt(to, s.to, s.image, toAt) }];
       if (!out[0].phoneIn) delete out[0].phoneIn;
+      // 點一下（#60 第 3 項的簡化版）：to 是連結或按鈕時，手機停好後在那段字上點一下。只演「點」，不演點了之後的畫面。
+      // at 是播放器這一幕動畫的秒數（已扣掉 animDelay）
+      const look = out[0].look;
+      if (look && toAt != null && s.tap !== false && hits.get(to).click) {
+        // 起點就是 to 時 toAt 是 0，也要等手機進場停好
+        const at = round(Math.max(toAt * seconds, TIMING.phoneSettle) + TIMING.tap.after);
+        const delay = TIMING.animDelay[transition] || 0, tail = TIMING.tap.after + TIMING.tap.rest + delay;
+        // 點在字的右下角：觸控點跟一行字差不多高，點在正中間會把要讀的字蓋住
+        if (seconds - delay - at >= TIMING.tap.rest - 1e-6) out[0].tap = { at, x: look.box[2], y: look.box[3] };
+        else tapNeeds = Math.max(tail / (1 - toAt), TIMING.phoneSettle + tail);
+      }
       if (!out[0].look) delete out[0].look;
     }
 
@@ -427,6 +441,7 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || [], s.shot === "stat" ? s.sub : null), // stat 的 sub 在說明下面、要讀完才切走，算輔助資訊；其他鏡頭的 sub 還沒算進來
       // 手機捲到 to 之後停多久，給檢查看停不停得夠讀那段字。toggle 前後兩半都停在 to、各自算，不在這裡檢查
       ...(toAt != null && toAt < 1 ? { to: s.to, toAt, toDelay: TIMING.animDelay[transition] || 0, toUnits: readingUnits(s.to) } : {}),
+      ...(tapNeeds ? { tapNeeds, to: s.to } : {}),
       ...(anchorNotes.length ? { anchorNotes } : {}),
     });
     start = round(start + seconds);
@@ -499,6 +514,10 @@ export function lintShots({ rows, beat }) {
         const add = Math.max(1, Math.ceil((need - hold) / (beat * share) - 1e-6));
         say(i, `${name(i)}：手機捲到 to 之後只停 ${hold.toFixed(2)} 秒，「${r.to}」要停 ${need.toFixed(2)} 秒才看得清楚；加 ${add} 拍（beats +${add}），或 to 換成短一點的字`);
       }
+    }
+    if (r.tapNeeds) {
+      const add = Math.max(1, Math.ceil((r.tapNeeds - r.seconds) / beat - 1e-6));
+      say(i, `${name(i)}：「${r.to}」是按鈕或連結，但時間不夠演點一下；加 ${add} 拍（beats +${add}）就會點，不用點就寫 "tap": false`);
     }
     // 一幕只講一件事：字太多就算停得夠久，快節奏也消化不了
     if (r.shot && r.shot !== "outro") {

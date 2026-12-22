@@ -3,6 +3,7 @@
 // - 手機停住時看不看得到 to 那段字：在螢幕裡放一個跟錨點一樣大的透明方塊，量它露在畫面上的比例。
 // - 轉場前後的逐格總表：每個換幕取前 0.1 秒、轉場中間、轉場結束三格，排成一張圖給 Claude 和使用者看。
 // 量位置的函式在瀏覽器裡跑（page.evaluate），只回傳座標；判斷寫成純函式，方便測試。
+import { TIMING } from "./shots.mjs";
 
 /** 誤差：小於這個像素數不算超出（字型在不同像素密度下排版會差一點點）。 */
 const SLACK = 1.5;
@@ -14,7 +15,7 @@ export const LOOK_COVERED = 0.1;
  * 量過 24 份分鏡表：中位數 18.5px，14px 以下在 GIF 縮小後就糊成一條線。只提醒，不擋。 */
 export const MIN_LINE_PX = 14;
 /** 手機進場、轉場至少要這麼久才停好；到達 to 的那一格不早於這個時間（秒，從這一幕的動畫開始算）。 */
-const SETTLE = 0.5;
+const SETTLE = TIMING.phoneSettle;
 
 /**
  * 在瀏覽器裡跑：第 index 幕裡每一段看得到的字，量每一行的範圍（Range 的 client rects），
