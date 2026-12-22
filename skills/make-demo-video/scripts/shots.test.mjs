@@ -620,3 +620,27 @@ test("換鏡頭交棒：上一幕手機停在 to 時，數字寫在 to 裡的 st
   assert.deepEqual(pick(run([cta, { shot: "outro", heading: "GoNavi", irisFrom: { x: 0.2, y: 0.2 } }])[1]), { transition: "iris", handoff: undefined }, "寫了 irisFrom 就照寫的");
   assert.deepEqual(pick(run([{ shot: "feature", heading: "看", image: "p.png" }, { shot: "outro", heading: "GoNavi" }])[1]), { transition: "iris", handoff: undefined }, "上一幕沒寫 to");
 });
+
+test("點一下：to 是連結或按鈕時，手機停好 0.2 秒後點在字的右下角；按下去後剩不到 0.5 秒時不點並提醒加拍；不能點、寫 tap: false、toggle 都不點", () => {
+  const list = [{ text: "立即下載", y: 0.5, box: [40, 1000, 200, 40], click: true, textBox: [100, 1010, 80, 20] }, { text: "主要功能", y: 0.3, box: [40, 600, 200, 30] }];
+  const expand = (over, page = { width: 400, height: 2000 }) => expandShots(board([{ shot: "hook", heading: "開場" }, { shot: "card", heading: "作品", label: "A" }, { shot: "feature", heading: "看", image: "p.png", to: "立即下載", seconds: 2, ...over }]), { anchorsOf: () => list, pageOf: () => page });
+  const run = (...args) => expand(...args).scenes[2].tap;
+  const notes = (over) => lintShots(expand(over)).map((w) => w.message ?? w).filter((m) => m.includes("演點一下"));
+  assert.deepEqual(run({}), { at: 1.2, x: 0.45, y: 0.515 }, "一半時間停好、再 0.2 秒；點在字的右下角，不是整個按鈕的");
+  assert.deepEqual(notes({}), []);
+  assert.equal(run({ seconds: 1.6 }), undefined, "blur 晚 0.12 秒開始：按下去後只剩 0.48 秒");
+  assert.match(notes({ seconds: 1.6 })[0], /「立即下載」.*加 1 拍/);
+  assert.equal(run({ seconds: 1.6, transition: "cut" })?.at, 1, "硬切時放得下");
+  assert.equal(run({ shot: "cta", seconds: 1.6 })?.at, 0.92, "4 拍的 cta 配 blur 放得下");
+  // 起點就是 to（from 跟 to 一樣，或上一句就是按鈕的字）：不用捲，也要等手機進場停好
+  assert.equal(run({ from: "立即下載" })?.at, 0.7);
+  assert.equal(run({ from: "立即下載", seconds: 1.2 }), undefined);
+  assert.match(notes({ from: "立即下載", seconds: 1.2 })[0], /加 1 拍/);
+  assert.match(notes({ from: "立即下載", seconds: 0.8 })[0], /加 2 拍/, "要幾秒也把進場算進去");
+  assert.equal(run({ from: "立即下載", seconds: 1.6 })?.at, 0.7, "照提醒加 1 拍就會點");
+  assert.equal(run({ to: "主要功能" }), undefined, "不能點的字");
+  assert.equal(run({ tap: false }), undefined);
+  assert.deepEqual(notes({ tap: false, seconds: 1.2 }), [], "寫了不點就不提醒");
+  assert.equal(run({}, null), undefined, "沒有頁面大小");
+  assert.equal(run({ shot: "toggle", after: "q.png" }), undefined);
+});

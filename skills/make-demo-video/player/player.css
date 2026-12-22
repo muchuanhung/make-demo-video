@@ -369,6 +369,10 @@ body[data-portrait] .scene.is-phone .copy { margin-bottom: 0; }
 }
 .screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 2.5rem; background: var(--paper); }
 .screen img { position: absolute; left: 0; top: 0; width: 100%; }
+/* 點一下：觸控點（半透明；點在字的右下角，不蓋住要讀的字）與光圈，大小跟著手機螢幕 */
+.tap-dot, .tap-ring { position: absolute; width: 11%; aspect-ratio: 1; border-radius: 50%; translate: -50% -50%; opacity: 0; pointer-events: none; }
+.tap-dot { width: 9%; background: rgb(0 0 0 / 0.28); border: 0.12rem solid rgb(255 255 255 / 0.9); box-shadow: 0 0.15rem 0.5rem rgb(0 0 0 / 0.35); }
+.tap-ring { width: 20%; border: 0.2rem solid var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
 /* 換鏡頭交棒：蓋在下一幕要接的那個框上的透明方塊，只拿來量位置 */
 .handoff-probe { position: absolute; pointer-events: none; visibility: hidden; }
 .island { position: absolute; top: 1.15rem; left: 36%; width: 28%; height: 1.5rem; border-radius: 1rem; background: #000; }

@@ -207,6 +207,8 @@
         const box = D.scenes[index + 1]?.handoff;
         const probe = box ? el("div", "handoff-probe") : null;
         if (probe) screen.append(probe);
+        const tap = scene.tap ? { ...scene.tap, dot: el("div", "tap-dot"), ring: el("div", "tap-ring") } : null;
+        if (tap) screen.append(tap.ring, tap.dot);
         phone.append(screen, el("i", "island"));
         device.append(phone);
         // 前一幕也是手機時手機留在原位，不重新進場，看起來像同一支手機一直在畫面上。
@@ -216,7 +218,7 @@
         const phoneIn = scene.phoneIn || (keep ? "keep" : tr === "push" ? "lift" : tr === "blur" ? "right" : "zoomin");
         if (phoneIn !== "keep") enter(phone, phoneIn === "right" ? 0.1 : 0, phoneIn);
         const keys = scene.scroll && scene.scroll.length ? scene.scroll : [{ at: 0, y: 0 }, { at: 1, y: 0 }];
-        anims.push({ kind: "phone", phone, screen, img, keys, seed: index, probe, box });
+        anims.push({ kind: "phone", phone, screen, img, keys, seed: index, probe, box, tap });
         const tags = scene.tags || [];
         if (tags.length) node.classList.add("has-tags");
         const k = fit(tags.map((_, i) => 0.35 + i * 0.22));
@@ -508,7 +510,18 @@
       const [x0, y0, x1, y1] = a.box;
       Object.assign(a.probe.style, { left: x0 * sw + "px", top: y0 * ih - ty + "px", width: (x1 - x0) * sw + "px", height: (y1 - y0) * ih + "px" });
     }
+    if (a.tap) applyTap(a.tap, lt, a.tap.x * sw, a.tap.y * ih - ty);
     a.phone.style.rotate = "3.5deg"; // 固定的傾斜；不晃動，螢幕裡的字才不會閃
+  }
+
+  // 點一下：觸控點 0.15 秒淡入，at 那一刻按下去（縮 0.12 秒）、冒一圈重點色光圈，0.5 秒內都淡掉，之後畫面完全不動。
+  function applyTap(tap, lt, x, y) {
+    const since = lt - tap.at, k = clamp(since / 0.5);
+    for (const n of [tap.dot, tap.ring]) Object.assign(n.style, { left: x + "px", top: y + "px" });
+    tap.dot.style.opacity = String(since < 0 ? clamp(1 + since / 0.15) : 1 - clamp((since - 0.12) / 0.2));
+    tap.dot.style.scale = since >= 0 && since < 0.12 ? "0.8" : "1";
+    tap.ring.style.opacity = since >= 0 ? String(1 - k) : "0";
+    tap.ring.style.scale = String(0.4 + 1.4 * ease(k));
   }
 
   // page：攝影機的位置與夾邊在 scripts/camera.mjs（cameraRuntime），跟 Node 端的檢查用同一份程式。
