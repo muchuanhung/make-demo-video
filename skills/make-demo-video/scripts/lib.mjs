@@ -391,19 +391,29 @@ export function escapeHtml(text) {
 
 // 播放器頁面：分鏡表與風格內嵌在 HTML 裡，render.mjs 算影片、frames.mjs 算分鏡縮圖都用它。
 export async function buildPlayer(board, style) {
+  const data = { ...board, style, qrSvg: "", ...(await playerQr(board)) };
+  // </script> 出現在資料裡會提前結束 script 區塊，所以把 < 跳脫掉。
+  const json = JSON.stringify(data).replace(/</g, "\\u003c");
+  return playerHtml({ title: board.title, style, dataScript: `<script>window.__DATA__ = ${json};</script>` });
+}
+
+/** 播放器要的 QR code；沒有片尾會顯示時不產生。 */
+export async function playerQr(board) {
+  const shown = board.url && board.scenes.some((s) => s.kind === "outro" && s.qr !== false);
+  return shown ? { qrSvg: await QRCode.toString(board.url, { type: "svg", margin: 0 }) } : {};
+}
+
+/** 播放器的 HTML；dataScript 是放資料的 script 標籤（內嵌，或匯出資料夾時指到 data.js）。 */
+export async function playerHtml({ title, style, dataScript }) {
   const [css, js] = await Promise.all([
     readFile(path.join(SKILL_DIR, "player/player.css"), "utf8"),
     readFile(path.join(SKILL_DIR, "player/player.js"), "utf8"),
   ]);
-  const qrSvg = board.url ? await QRCode.toString(board.url, { type: "svg", margin: 0 }) : "";
-  const data = { ...board, style, qrSvg };
-  // </script> 出現在資料裡會提前結束 script 區塊，所以把 < 跳脫掉。
-  const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><title>${escapeHtml(board.title || "demo")}</title>${style.fontUrl ? `<link rel="stylesheet" href="${escapeHtml(style.fontUrl)}">` : ""}<style>${css}</style></head>
+<head><meta charset="utf-8"><title>${escapeHtml(title || "demo")}</title>${style.fontUrl ? `<link rel="stylesheet" href="${escapeHtml(style.fontUrl)}">` : ""}<style>${css}</style></head>
 <body><div id="stage"></div>
-<script>window.__DATA__ = ${json};</script>
+${dataScript}
 <script>window.__CAMERA__ = (${cameraRuntime.toString()})();</script>
 <script>${js}</script>
 </body></html>`;

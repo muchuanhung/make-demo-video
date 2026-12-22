@@ -68,6 +68,8 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 影片預設輸出 720p（1280×720，直式 720×1280）。要放社群、簡報或全螢幕播放時，跟 Claude 說要 1080p：它會在分鏡表寫 `"size": 1080`（之後重出也照這個），或在 `render.mjs`、`signature.mjs render` 加 `--size 1080`。版面不變，只提高像素密度；MP4 會變大、算圖會變慢（實測見 [docs/architecture.md](docs/architecture.md)），GIF 一樣是 640 寬。
 
+要把 demo 放進別人的專案時，跟 Claude 說**匯出成資料夾**：裡面有播放器、文字和截圖，加上一支小的算圖腳本，只依賴兩個 npm 套件。對方不用裝這個 plugin，就能改字、換截圖，再用 `npm run render` 重出（目前支援快節奏導覽與操作示範）。
+
 ### 用它做的影片
 
 用它做了影片嗎？歡迎貼到 [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell)，附上專案連結和用的剪法，精選的會列在這裡。

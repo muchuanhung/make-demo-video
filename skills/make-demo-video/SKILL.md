@@ -303,6 +303,9 @@ README：[![demo](docs/demo/demo.gif)](<網址>)
   `node <skill>/scripts/reel.mjs --storyboard <out>/storyboard.json --styles screenplay,terminal,neon --from 1 --seconds 5`
 - **多個專案 × 多種風格的合輯**：寫一份 `reel.json` 列出每一段，再跑 `node <skill>/scripts/reel.mjs --plan reel.json`。
   `{ "seconds": 5, "clips": [{ "storyboard": "../a/storyboard.json", "style": "neon", "from": 3 }] }`，路徑相對於 reel.json，`style` 可以是內建 id 或風格檔路徑。
+- **匯出成可以放進別人 repo 的資料夾**（使用者說「匯出成資料夾」「讓他們自己能改」「不要依賴這個工具」時才做，平常不主動產生）：
+  `node <skill>/scripts/export.mjs --storyboard <out>/storyboard.json --style <算圖用的同一個風格> --to <新資料夾>`
+  資料夾裡有播放器、`data.js`（字、顏色、每一幕）、截圖和一支小的算圖腳本；對方跑 `npm install && npm run render` 就能重出，不用裝 make-demo-video。說明寫在資料夾的 `README.md`（英文）。快節奏導覽、操作示範能匯出；招牌片本來就是單一的 `reel.html`，口述簡報有旁白音檔，都還不能。不覆蓋已經有檔案的資料夾。匯出前先告訴使用者：會放進截圖、分鏡表（包括自己加的備註欄位）和錨點檔（整頁的字，截圖網址會拿掉），要公開的話先看過；算圖時用 `--size 1080` 的，先在分鏡表寫 `"size": 1080` 再匯出，不然重出是 720p；對方改字之後沒有自動檢查，要自己看預覽。
 - **不算圖先預覽**：用瀏覽器打開 `<out>/demo.player.html`，會循環播放。
 
 ## 剪法
