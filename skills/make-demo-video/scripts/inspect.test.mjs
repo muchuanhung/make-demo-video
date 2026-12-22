@@ -117,9 +117,9 @@ test("frames.mjs：算出來的畫面有問題時併進 lint.json，幕號照分
       { shot: "hook", heading: "開場" },
       // toggle 展開成兩個半幕：後面每一幕的 row 跟展開後的位置差一格
       { shot: "toggle", heading: "切換", image: "long.png", after: "long.png", to: "中間的段落" },
-      { shot: "feature", heading: "看中間", image: "page.png", to: "中間的段落" },
+      { shot: "feature", heading: "看中間", image: "page.png", to: "中間的段落", beats: 6 }, // 6 拍：停在 to 的時間夠讀，這一幕不該有任何提醒
       // cta 預設 blur 轉場、手機比畫面高：捲到頁尾的途中會經過畫面外，停好之後字在畫面裡，不能提醒
-      { shot: "cta", heading: "聯絡我們", image: "long.png", to: "頁尾聯絡我們" },
+      { shot: "cta", heading: "聯絡我們", image: "long.png", to: "頁尾聯絡我們", beats: 6 },
       { shot: "feature", heading: "看藏起來的字", image: "page.png", to: "藏在左邊的字" },
       // 兩個半幕都看不到 to 的字：同一幕只提醒一次
       { shot: "toggle", heading: "切換藏起來的字", image: "page.png", after: "page.png", to: "藏在左邊的字" },

@@ -29,6 +29,10 @@ export const TIMING = {
 // 快節奏的節奏上限：照 TIMING 的停留時間，一般長度（6 字左右）的標題一幕約 2 秒，平均落在 1–2.5 秒。
 const PACE = { max: 3.5, avg: 2.5 };
 
+// 手機鏡頭（intro、feature、content）在這一幕的這個比例捲到 to，剩下的時間停住讓人讀那段字。
+// 捲到最後才停的話，to 的字只停 0.2–0.4 秒。cta 很快捲到聯絡區（0.45），intro 有銜接上一句時另外排。
+const PHONE_TO_AT = 0.5;
+
 export const SHOTS = {
   hook: { label: "開場標語", beats: 5, kind: "title", tone: "accent", fx: "rise" },
   intro: { label: "介紹", beats: 5, kind: "phone", tone: "invert", fx: "blur", needs: ["image"] },
@@ -251,7 +255,8 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       const hit = pos && hits.get(pos);
       const page = pageOf(img);
       if (!hit?.box || !(page?.width > 0) || !(page?.height > 0)) return undefined;
-      const [x, y, w, h] = hit.box;
+      // 按鈕、連結的 box 是整個元素（含 padding），量字多大要用字本身的 textBox
+      const [x, y, w, h] = hit.textBox || hit.box;
       const r4 = (v) => Math.round(v * 10000) / 10000;
       const box = [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map(r4);
       // 換行的字：畫面檢查用行數換算一行多高
@@ -297,6 +302,7 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
     const top = { y: 0 };
 
     let out;
+    let toAt = null;
     if (def.narrated) {
       const extra = {};
       if (s.shot === "slide-number" && s.value != null) {
@@ -353,23 +359,28 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       let keys;
       if (s.shot === "intro") {
         const from = matchStart || top;
-        // 前 45% 停在銜接的位置（讓人看清楚上一句也在這裡），後半捲到 to 停住
         const end = to || nudge(from, 0.1);
-        keys = [{ at: 0, ...from }, { at: 0.45, ...from }, { at: 0.95, ...end }, { at: 1, ...end }];
+        // 有銜接上一句（from 或上一句的字在這張截圖上）：手機進場要 0.35 秒才停好，停到 35% 讓人看清楚上一句也在這裡，60% 捲到 to。
+        // 沒有銜接時從頁首開始，20% 就開始捲，一半時間捲到 to。剩下的時間停住讓人讀
+        keys = matchStart
+          ? [{ at: 0, ...from }, { at: 0.35, ...from }, { at: 0.6, ...end }, { at: 1, ...end }]
+          : [{ at: 0, ...from }, { at: 0.2, ...from }, { at: PHONE_TO_AT, ...end }, { at: 1, ...end }];
       } else if (s.shot === "feature") {
         const from = matchStart || top;
-        // 85% 就捲到 to 停住：播放器的緩動最後一段幾乎不動，一路捲到最後一格的話，to 的字只有 0.2 秒算停住
         const end = to || { y: 0.3 };
-        keys = [{ at: 0, ...from }, { at: 0.3, ...from }, { at: 0.85, ...end }, { at: 1, ...end }];
+        keys = [{ at: 0, ...from }, { at: 0.15, ...from }, { at: PHONE_TO_AT, ...end }, { at: 1, ...end }];
       } else if (s.shot === "content") {
         const from = matchStart || top;
-        keys = [{ at: 0, ...from }, { at: 0.15, ...from }, { at: 0.9, ...(to || { y: 0.15 }) }, { at: 1, ...(to || { y: 0.15 }) }];
+        const end = to || { y: 0.15 };
+        keys = [{ at: 0, ...from }, { at: 0.1, ...from }, { at: PHONE_TO_AT, ...end }, { at: 1, ...end }];
       } else {
         // cta：很快捲到聯絡區，停住
         const from = matchStart || top;
         keys = [{ at: 0, ...from }, { at: 0.45, ...(to || from) }, { at: 1, ...(to || from) }];
       }
-      out = [{ kind: "phone", seconds, tone, transition, ...common, image: s.image, scroll: keys, phoneIn: s.shot === "cta" ? "zoomin" : undefined, look: lookAt(to, s.to, s.image, keys.find((k) => to && k.a === to.a)?.at) }];
+      // 捲到 to 的關鍵格時間：給畫面檢查（look）和停住秒數的檢查（lintShots）。錨點檔沒有 box 時 look 量不了，停住秒數照樣算
+      toAt = to ? keys.find((k) => k.a === to.a)?.at ?? null : null;
+      out = [{ kind: "phone", seconds, tone, transition, ...common, image: s.image, scroll: keys, phoneIn: s.shot === "cta" ? "zoomin" : undefined, look: lookAt(to, s.to, s.image, toAt) }];
       if (!out[0].phoneIn) delete out[0].phoneIn;
       if (!out[0].look) delete out[0].look;
     }
@@ -384,6 +395,8 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       endAt: lastKey ? lastKey.a ?? lastKey.y ?? null : null,
       phone: PHONE_SHOTS.has(s.shot), linked, fullIn: textFullIn(out[0], fx, transition), narrated: def.narrated, items: s.items?.length,
       units: readingUnits(s.heading), extraUnits: readingUnits(s.kicker, s.pill, s.tags || [], s.shot === "stat" ? s.sub : null), // stat 的 sub 在說明下面、要讀完才切走，算輔助資訊；其他鏡頭的 sub 還沒算進來
+      // 手機捲到 to 之後停多久，給檢查看停不停得夠讀那段字。toggle 前後兩半都停在 to、各自算，不在這裡檢查
+      ...(toAt != null && toAt < 1 ? { to: s.to, toAt, toDelay: TIMING.animDelay[transition] || 0, toUnits: readingUnits(s.to) } : {}),
       ...(anchorNotes.length ? { anchorNotes } : {}),
     });
     start = round(start + seconds);
@@ -445,6 +458,18 @@ export function lintShots({ rows, beat }) {
         say(i, `${name(i)}：標題完整出現後只停 ${Math.max(0, left).toFixed(2)} 秒，${what}要停 ${need.toFixed(2)} 秒才讀得完；加 ${add} 拍（beats +${add}）或刪字`);
       }
     }
+    if (r.toAt != null) {
+      // 手機捲到 to 之後也要停夠：那段字是證據，看的人掃一眼，跟小標一樣算一半。
+      // zoom、blur 轉場時這一幕的動畫晚 toDelay 秒開始，捲到 to 也跟著晚，停住的時間要扣掉
+      const share = 1 - r.toAt;
+      const hold = round(r.seconds * share - r.toDelay);
+      const need = holdNeeded(r.toUnits * TIMING.extraWeight);
+      readFit = Math.max(readFit, Math.ceil((need + r.toDelay) / share / beat - 1e-6) * beat);
+      if (hold < need - 1e-6) {
+        const add = Math.max(1, Math.ceil((need - hold) / (beat * share) - 1e-6));
+        say(i, `${name(i)}：手機捲到 to 之後只停 ${hold.toFixed(2)} 秒，「${r.to}」要停 ${need.toFixed(2)} 秒才看得清楚；加 ${add} 拍（beats +${add}），或 to 換成短一點的字`);
+      }
+    }
     // 一幕只講一件事：字太多就算停得夠久，快節奏也消化不了
     if (r.shot && r.shot !== "outro") {
       if (r.units > 16) say(i, `${name(i)}：標題 ${r.units} 個字，快節奏一眼讀不完；縮到 12 字以內，或拆成兩幕`);
@@ -460,7 +485,7 @@ export function lintShots({ rows, beat }) {
     if (r.linked === false) {
       say(i, `${name(i)}：手機畫面上找不到「${String(r.heading).replace(/\n/g, "")}」，畫面沒有對應這句話；用 to 指定截圖上對應的那段字`);
     }
-    if (r.shot && r.shot !== "outro" && r.seconds > Math.max(PACE.max, readFit) + 1e-6) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 ${PACE.max} 秒（字多的標題可以停到讀完為止）`);
+    if (r.shot && r.shot !== "outro" && r.seconds > Math.max(PACE.max, readFit) + 1e-6) say(i, `${name(i)}：${r.seconds} 秒太長，快節奏的鏡頭最長 ${PACE.max} 秒（字多的標題、手機上的字可以停到讀完為止）`);
     toneRun = prev && prev.tone && prev.tone === r.tone ? toneRun + 1 : 1;
     if (r.tone && toneRun > 3) say(i, `${name(i)}：連續 ${toneRun} 幕都是 ${r.tone} 底色，換一個 tone 讓節奏有起伏`);
   });
