@@ -173,6 +173,9 @@ const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[
   cta: { label: '號召行動', beats: 5 },
   outro: { label: '結尾', beats: 5 },
   stat: { label: '數字', beats: 6 },
+  // App 截圖（app-shot.mjs）
+  app: { label: 'App 畫面', beats: 6 },
+  'app-click': { label: 'App 點一下', beats: 10 },
   // 操作示範（walkthrough.mjs）
   reveal: { label: '結果先上', beats: 2 },
   home: { label: '現場', beats: 6 },

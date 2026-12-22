@@ -387,6 +387,7 @@
 
     if (scene.caption) {
       const cap = el("div", "caption");
+      if (scene.captionAt) { cap.dataset.at = scene.captionAt; node.classList.add("is-app"); } // App 截圖：scripts/app-layout.mjs 挑好不蓋住字的角落
       cap.append(rich(el("span"), scene.caption));
       node.append(enter(cap, 0.25));
     }

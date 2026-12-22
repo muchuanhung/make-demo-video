@@ -82,7 +82,7 @@ flowchart TD
   sb[storyboard.json<br/>每幕 shot＋heading＋image＋to] --> load
   anchors[截圖旁的錨點檔<br/>home-full.json] --> load
   subgraph load[lib.mjs loadStoryboard]
-    exp[shots.mjs expandShots<br/>walkthrough.mjs expandWalk<br/>模板展開成低階幕 kind]
+    exp[shots.mjs expandShots<br/>walkthrough.mjs expandWalk、app-shot.mjs expandApp<br/>模板展開成低階幕 kind]
     val[欄位檢查<br/>錯誤就丟出、擋下算圖]
     cam[planPages → camera.mjs planCamera<br/>page 幕的運鏡排成關鍵格]
     lint[lintShots＋攝影機提醒<br/>提醒不擋算圖]
@@ -100,13 +100,14 @@ flowchart TD
 
 重點：
 
-- **模板在 Node 端展開**（`shots.mjs`、`walkthrough.mjs`），播放器只認得低階幕別（`KINDS`：title、phone、card、page…）。所以加模板通常不用動播放器。
+- **模板在 Node 端展開**（`shots.mjs`、`walkthrough.mjs`、`app-shot.mjs`），播放器只認得低階幕別（`KINDS`：title、phone、card、page…）。所以加模板通常不用動播放器。
 - **錨點檔**是 `capture.mjs --full` 截長圖時一起寫的，記錄頁面上每段標題的位置。分鏡表寫的是「捲到哪段字」，不寫像素；找不到那段字就擋下來，並列出截圖上有哪些字。
 - **錯誤和提醒分兩層**：`loadStoryboard` 遇到錯誤會丟出例外，擋下算圖；`lintShots` 和攝影機檢查只回傳提醒，例如字停不夠久、相鄰兩幕太像。提醒交給 Claude 修，`check.mjs` 只跑這一層，不開瀏覽器，一秒內完成。
 - **算出來的畫面檢查**（`inspect.mjs`，#58）：分鏡表看不出字實際排出來的位置，所以 `frames.mjs`（面板改分鏡表後自動跑）和 `render.mjs`（截圖前）會開播放器 seek 到幾個時間點，在瀏覽器裡量座標、在 Node 端判斷。提醒的格式跟 `lintShots` 一樣（`{ row, message }`），併進 `lint.json` 讓面板照幕顯示；不擋算圖，檢查本身出錯也只印一行。
   - **字**：每一幕的最後一格（旁白頁加每句字幕的中間）量每段字的每一行，有沒有超出畫面或被 `overflow` 外框切到。播放器的字動畫都是進場後停住，最後一格就是最大範圍；轉場時字被推出畫面是設計，不算。`text-overflow: ellipsis` 是刻意截斷（終端機視窗名稱、網址列），不量。同一幕的同一段字只提醒一次。
   - **手機停住時的 `to`**：展開模板時把 `to` 的錨點記成 `look`（錨點佔截圖寬高的比例、捲到 `to` 的關鍵格時間），跟手機捲動用同一個錨點。在螢幕裡放一個一樣大的透明方塊，量它在手機停好時和最後一格露在畫面上的比例。「停好」照播放器的算法：這一幕的動畫晚 `delay` 秒開始（zoom、blur），還要等轉場和手機進場結束。手機固定轉 3.5 度，轉過的外接框會把露出比例算高，所以量的時候先把轉角拿掉。錨點在截圖左右兩邊外面（x 超出 0–1）就是網頁上藏起來的字。看得到但太小也提醒：一行的高度＝方塊高度 ÷ 行數（`capture.mjs` 記在錨點的 `lines`，上下重疊超過一半算同一行；錨點的 `box` 也只量文字節點的框，不含標籤、徽章的內距。按鈕、連結的 `box` 量整個元素給游標點（有 `aria-label` 的也是），字本身的框另外記在 `textBox`；量字大小時優先用它；`display: contents` 的元素本身沒有框，裡面的字照常算；舊的錨點檔要重截才準，沒有 `lines` 當成一行，只會少報），不到 `MIN_LINE_PX`（14，CSS 像素＝720p 畫面的像素，量的是字框高，約等於 10px 的中文字）就提醒。門檻寫在 `LOOK_VISIBLE`、`LOOK_COVERED`、`MIN_LINE_PX`。手機停在 `to` 多久則在 `lintShots` 檢查（分鏡表就算得出來，不用開瀏覽器）：模板一半時間捲到 `to`（cta 45%、有銜接的 intro 60%），剩下的時間扣掉轉場晚開始的 `delay` 要夠看那段字，`to` 的字數算一半。時間從關鍵格算，錨點檔沒有 `box`（量不了 `look`）也照樣檢查；toggle 前後兩半都停在 `to`，不檢查。
   - **點一下**（#60 第 3 項的簡化版）：手機鏡頭的 `to` 對到能點的錨點（`click`）時，`shots.mjs` 在這一幕寫 `tap`（這一幕動畫的第幾秒、佔截圖寬高的比例），停好（捲到 `to`，而且手機進場的 `TIMING.phoneSettle` 0.5 秒過了；畫面檢查用同一個常數）0.2 秒後點在字的右下角，按下去後剩不到 0.5 秒就不寫，改由 `lintShots` 提醒加幾拍。播放器把觸控點和光圈放在手機螢幕裡，跟著截圖捲動、一起傾斜；點完 0.5 秒內收乾淨，最後一格沒有觸控點，交棒不受影響。只演點的動作，點了之後的畫面留給操作示範與 #59。
+  - **App 截圖**（#59，`app-shot.mjs`、`app-layout.mjs`）：`app`、`app-click` 展開成 `page` 幕，跟操作示範用同一台攝影機和游標（`planPages`），所以下一幕用同一張截圖時攝影機接著走。`app-click` 是一句話兩段 `page`（像 `toggle`），`rows` 記 `views: 2`，算節奏時當兩個鏡頭。運鏡是固定秒數，加的拍數全部變成停住的時間。攝影機排好後 `finishApp` 才挑 `heading` 放哪個角落：要點的字（點下去那一刻）和 `to`（最後一格）換算成畫面位置，照左下、左上、右下、右上挑第一個不重疊的，寫進 `captionAt`；卡片大小在 Node 端用字數估（`captionRect`），數字跟 `player.css` 的 `.is-page .caption` 一致，`app-shot.test.mjs` 用瀏覽器量過。截圖不是 `capture.mjs` 截的，錨點檔由 `label-image.mjs` 產生（Claude 看格線圖標位置，再看畫了框的檢查圖），不裝文字辨識；它寫的 JSON 帶 `"by": "label-image"`，只覆蓋有這個記號的檔案。
   - **換鏡頭交棒**（#60 第 4 項）：`shots.mjs` 決定哪些換幕要交棒，把要接的框（佔截圖寬高的比例）寫在這一幕的 `handoff`：上一幕手機記了 `look` 時，zoom（作品卡）、iris（結尾，沒寫 `irisFrom`）接整段 `to`；`stat` 的 `value` 寫在上一幕 `to` 對到的錨點裡時，只接那個數字（`numberBox`，這時轉場改成 iris）。數字的位置是 `capture.mjs` 截圖時記在錨點的 `nums`；比的是截圖上真的有的字，不是分鏡表寫的 `to`，舊的錨點檔沒有 `nums` 就照原本的轉場。畫面上的位置在播放器裡量：手機幕在螢幕裡放一個跟著截圖捲動的透明方塊（`.handoff-probe`），換幕時把上一幕畫在最後一格量方塊的中心和高度（手機是斜的，高度拿掉轉角再量），zoom 往它衝、iris 從它展開，`stat` 的數字從它的大小和位置放大回原位（0.6 秒，兩邊都量字的範圍）。紙卡風格的幕會內縮、歪斜，量到的位置要換算成幕自己的座標。截圖還沒載入時量不準，不記下來，下次再量。
   - **轉場總表** `frames/transitions.png`：每個換幕截換幕前、轉場中間、新一幕進場停好三格。轉場秒數和 `delay` 從播放器的 `window.timeline` 讀，不另外抄一份。
   - **錨點挑錯抓不到**：`look` 跟捲動用同一個錨點，挑錯時方塊也放在挑錯的位置，量起來一定看得到。重複的字靠 `lintShots` 的錨點提醒（#55）。招牌片走 `signature.mjs beats` 自己的檢查（含 clip-path 切字，#54），不經過這裡。
@@ -284,7 +285,7 @@ sequenceDiagram
 
 ### 新增一個鏡頭模板
 
-1. 在 `shots.mjs` 的 `SHOTS` 加一個模板：必填欄位、預設拍數，以及它怎麼展開成低階幕（`expandShots`）。操作示範的模板放 `walkthrough.mjs`。
+1. 在 `shots.mjs` 的 `SHOTS` 加一個模板：必填欄位、預設拍數，以及它怎麼展開成低階幕（`expandShots`）。操作示範的模板放 `walkthrough.mjs`，App 截圖的放 `app-shot.mjs`。面板 `hooks/register.tsx` 的 `SHOTS` 也要加（`panel-lists.test.mjs` 會對照）。
 2. 只用得到現有低階幕別就不用動播放器；需要新的畫面時，才在 `lib.mjs` 的 `KINDS` 和 `player.js` 加新的幕別。
 3. 需要的話，在 `lintShots` 加這個模板的檢查，例如字停多久、畫面有沒有對上這句話。
 4. 在 `shots.test.mjs` 加測試，再更新 `SKILL.md` ③ 的鏡頭表，讓 Claude 知道有這個模板。

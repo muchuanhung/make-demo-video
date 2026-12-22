@@ -12,7 +12,7 @@ if (!args.storyboard) {
 try {
   const board = await loadStoryboard(args.storyboard);
   const warn = formatWarnings(board.warnings);
-  const avg = board.duration / board.rows.length;
+  const avg = board.duration / board.rows.reduce((n, r) => n + (r.views ?? 1), 0);
   console.log(`分鏡表 ${board.rows.length} 幕、${board.duration} 秒（平均一個鏡頭 ${avg.toFixed(1)} 秒）`);
   console.log(warn || "自動檢查沒有提醒");
 } catch (err) {
