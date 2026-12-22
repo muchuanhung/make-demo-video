@@ -58,15 +58,16 @@ test("轉場預設：開場後 push、手機後的作品卡 zoom、作品卡接�
   assert.deepEqual(scenes.map((s) => s.tone), ["accent", "invert", "invert", "accent", "accent"]);
 });
 
-test("跨鏡頭銜接：intro 的手機先停在上一句出現的位置，後半才捲到 to", () => {
+test("跨鏡頭銜接：intro 的手機先停在上一句出現的位置，等手機進場停好再捲，60% 捲到 to 停住", () => {
   const { scenes } = expand([
     { shot: "hook", heading: "把想法\n做成真的。" },
     { shot: "intro", heading: "洪睦筌", image: "home-dark.png", to: "做過一些有意思的事" },
   ]);
   const keys = scenes[1].scroll;
   assert.equal(keys[0].a, 0.02);
-  // 前 45% 停在銜接的位置不動（快速導覽停住時完全不動），後半才捲到 to
-  assert.deepEqual(keys[1], { at: 0.45, a: 0.02 });
+  // 手機進場要 0.35 秒才停好：前 35% 停在銜接的位置不動（讓人看清楚上一句也在這裡），60% 捲到 to，後面停住讓人讀
+  assert.deepEqual(keys[1], { at: 0.35, a: 0.02 });
+  assert.deepEqual(keys[2], { at: 0.6, a: 0.24 });
   assert.equal(keys.at(-1).a, 0.24);
 });
 
@@ -80,8 +81,8 @@ test("快速導覽停住時完全不動：feature、content 開頭停在起點�
   // 第二格跟起點同一個位置
   const { at: _a, ...feature } = scenes[2].scroll[0];
   const { at: _c, ...content } = scenes[3].scroll[0];
-  assert.deepEqual(scenes[2].scroll[1], { at: 0.3, ...feature });
-  assert.deepEqual(scenes[3].scroll[1], { at: 0.15, ...content });
+  assert.deepEqual(scenes[2].scroll[1], { at: 0.15, ...feature });
+  assert.deepEqual(scenes[3].scroll[1], { at: 0.1, ...content });
   assert.ok(scenes.every((s) => !(s.scroll || []).some((k) => "sh" in k)), "不再有慢慢捲的 sh");
 });
 
@@ -509,15 +510,52 @@ test("口述簡報版型：同一種新版型最多用兩次、不連續用；�
   assert.match(msgs([page("slide-quote", { by: "Amy", heading: "這".repeat(31) })]), /引言 31 個字，最多 30 字/);
 });
 
+test("手機捲到 to 之後要停夠：to 的字算一半，預設拍數放得下短的 to；長的照「加 N 拍」加完不說太長；toggle 整幕停在 to，不算", () => {
+  const list = { "p.png": [{ text: "定價方案", y: 0.5, box: [40, 1000, 200, 40] }, { text: "一二三四五六七八九十一二", y: 0.7, box: [40, 1400, 300, 40] }] };
+  const pages = { "p.png": { width: 400, height: 2000 } };
+  const lint = (scenes) => {
+    const r = expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf: (img) => pages[img] || null });
+    return lintShots(r).filter((w) => w.row === 0).map((w) => w.message).join("\n");
+  };
+  // 定價方案 4 個字算 2 個：要停 0.83 秒；feature 5 拍（2 秒）一半時間到 to，停 1 秒
+  assert.equal(lint([{ shot: "feature", heading: "看", image: "p.png", to: "定價方案" }]), "");
+  // 12 個字算 6 個：要停 1.5 秒，只停 1 秒
+  const long = { shot: "feature", heading: "看", image: "p.png", to: "一二三四五六七八九十一二" };
+  assert.match(lint([long]), /第 1 幕：手機捲到 to 之後只停 1\.00 秒，「一二三四五六七八九十一二」要停 1\.50 秒才看得清楚；加 3 拍（beats \+3）/);
+  // 加到 8 拍（3.2 秒）停 1.6 秒，不提醒；9 拍超過 3.5 秒又不是讀完需要的，說太長
+  assert.equal(lint([{ ...long, beats: 8 }]), "");
+  assert.match(lint([{ ...long, beats: 9 }]), /太長/);
+  // 更長的 to 要停超過 3.5 秒才看得完：停到看完為止不說太長（20 個字算 10 個，要停 2.17 秒，11 拍）
+  list["p.png"].push({ text: "二十個字的段落標題二十個字的段落標題甲乙", y: 0.8, box: [40, 1600, 300, 40] });
+  assert.equal(lint([{ ...long, to: "二十個字的段落標題二十個字的段落標題甲乙", beats: 11 }]), "");
+  // toggle 前後兩半都停在 to，不檢查（20 個字要停 2.17 秒，toggle 的半幕停不到也不說）
+  assert.doesNotMatch(lint([{ shot: "toggle", heading: "看", image: "p.png", after: "p.png", to: "二十個字的段落標題二十個字的段落標題甲乙" }]), /捲到 to 之後/);
+  // 錨點檔沒有 box（舊格式）：畫面檢查量不了，停住秒數照樣檢查
+  list["old.png"] = [{ text: "一二三四五六七八九十一二", y: 0.7 }];
+  assert.match(lint([{ ...long, image: "old.png" }]), /只停 1\.00 秒/);
+  // blur 轉場（feature 接在手機鏡頭後面）：動畫晚 0.12 秒開始，停住的時間要扣掉。定價方案要停 0.83 秒，5 拍只停 0.88 秒還夠；
+  // 12 個字的 to 8 拍停 1.48 秒不夠 1.5 秒，要 9 拍
+  const second = (scenes) => {
+    const r = expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf: (img) => pages[img] || null });
+    return lintShots(r).filter((w) => w.row === 1).map((w) => w.message).join("\n");
+  };
+  const first = { shot: "content", heading: "先看", image: "p.png" };
+  assert.equal(second([first, { shot: "feature", heading: "看", image: "p.png", to: "定價方案" }]), "");
+  assert.match(second([first, { ...long, beats: 8 }]), /只停 1\.48 秒.*加 1 拍（beats \+1）/);
+  assert.doesNotMatch(second([first, { ...long, beats: 9 }]), /捲到 to 之後|太長/);
+});
+
 test("手機幕寫了 to：記下 look（錨點佔截圖的比例、到達 to 的時間），給算出來的畫面檢查用；沒有頁面寬高或沒寫 to 時不記", () => {
-  const list = { "p.png": [{ text: "頁首", y: 0.01, box: [0, 10, 100, 20] }, { text: "定價方案", y: 0.5, box: [40, 1000, 200, 40] }] };
+  const list = { "p.png": [{ text: "頁首", y: 0.01, box: [0, 10, 100, 20] }, { text: "定價方案", y: 0.5, box: [40, 1000, 200, 40] }, { text: "免費試用", y: 0.6, box: [40, 1180, 120, 60], textBox: [60, 1200, 80, 20], click: true }] };
   const pages = { "p.png": { width: 400, height: 2000 } };
   const run = (scenes, pageOf = (img) => pages[img] || null) => expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf }).scenes;
   const box = [0.1, 0.5, 0.6, 0.52];
-  for (const [shot, at] of [["intro", 0.95], ["feature", 0.85], ["content", 0.9], ["cta", 0.45]]) {
+  for (const [shot, at] of [["intro", 0.5], ["feature", 0.5], ["content", 0.5], ["cta", 0.45]]) {
     const [s] = run([{ shot, heading: "看定價", image: "p.png", to: "定價方案" }]);
     assert.deepEqual(s.look, { text: "定價方案", at, box }, shot);
   }
+  // 按鈕：看字本身的框（textBox），不看整顆按鈕，字太小的檢查才量得準
+  assert.deepEqual(run([{ shot: "feature", heading: "試用", image: "p.png", to: "免費試用" }])[0].look.box, [0.15, 0.6, 0.35, 0.61]);
   const halves = run([{ shot: "toggle", heading: "切換", image: "p.png", after: "p.png", to: "定價方案" }]);
   assert.deepEqual(halves.map((h) => h.look), [{ text: "定價方案", at: 0, box }, { text: "定價方案", at: 0, box }]);
   assert.equal(run([{ shot: "feature", heading: "看定價", image: "p.png" }])[0].look, undefined, "沒寫 to");

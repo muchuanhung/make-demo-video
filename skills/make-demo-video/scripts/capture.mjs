@@ -127,35 +127,59 @@ try {
         const key = text + "@" + Math.round(y * 200);
         if (seen.has(key)) continue;
         seen.add(key);
-        // 一般的字量字本身的範圍（區塊元素的框常常比字寬很多，螢光筆會劃到字外面）；按鈕、連結量整個元素（點哪裡都算）
+        // 一般的字量字本身的範圍：只算文字節點的框，不算元素的框（區塊元素常常比字寬很多，螢光筆會劃到字外面；
+        // 標籤、徽章的 padding 會把框撐高，字太小的檢查就量不準）。按鈕、連結的 box 量整個元素（游標點哪裡都算），
+        // 字本身另外記在 textBox，給畫面檢查量字多大。
         // 字排成幾行也記下來：算出來的畫面檢查用它算一行多高（框的高度除以行數）
         let b = r;
+        let textBox = null;
         let lines = 1;
-        if (!click && !hint) {
-          const range = document.createRange();
-          range.selectNodeContents(n);
-          const t = range.getBoundingClientRect();
-          if (t.width && t.height) b = t;
-          // 只量字本身（文字節點）的框，不量元素的框（徽章的 padding、行內圖示會把一行撐高）。
+        // 有 aria-label 的按鈕也一樣：box 量整個按鈕，裡面看得到的字記在 textBox（輸入框沒有文字節點，維持整個元素）
+        {
           // 一個框跟已經有的某一行上下重疊超過兩者較矮那個的一半，就是同一行：大小字混排、上下標、粗體都算同一行。
           // 直排的字（writing-mode: vertical-*）不分行，只會少報、不會誤報。
           const rows = [];
+          const u = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
           const walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
           for (let tn = walk.nextNode(); tn; tn = walk.nextNode()) {
             if (!tn.textContent.trim()) continue;
+            // 給螢幕閱讀器的隱藏字（sr-only：裁成 1px）畫面上看不到，不算進框。
+            // display: contents 的元素本身沒有框（0×0），裡面的字照常排版，不能當成隱藏
+            let hiddenText = false;
+            for (let el = tn.parentElement; el && el !== n.parentElement && !hiddenText; el = el.parentElement) {
+              const es = getComputedStyle(el);
+              if (es.display === "contents") continue;
+              const er = el.getBoundingClientRect();
+              hiddenText = er.width <= 1 || er.height <= 1 || (es.clip && es.clip !== "auto");
+            }
+            if (hiddenText) continue;
             const tr = document.createRange();
             tr.selectNodeContents(tn);
             for (const c of tr.getClientRects()) {
               if (!c.width || !c.height) continue;
+              u.left = Math.min(u.left, c.left); u.top = Math.min(u.top, c.top); u.right = Math.max(u.right, c.right); u.bottom = Math.max(u.bottom, c.bottom);
               const row = rows.find((l) => Math.min(l.bottom, c.bottom) - Math.max(l.top, c.top) > Math.min(l.bottom - l.top, c.height) / 2);
               if (row) { row.top = Math.min(row.top, c.top); row.bottom = Math.max(row.bottom, c.bottom); }
               else rows.push({ top: c.top, bottom: c.bottom });
             }
           }
-          lines = /vertical/.test(getComputedStyle(n).writingMode) ? 1 : Math.max(1, rows.length);
+          if (rows.length) {
+            const tb = { left: u.left, top: u.top, width: u.right - u.left, height: u.bottom - u.top };
+            if (click) textBox = tb;
+            else b = tb;
+            lines = /vertical/.test(getComputedStyle(n).writingMode) ? 1 : rows.length;
+          } else if (!click) {
+            // 字全被當成隱藏（判斷不到的寫法）時退回整段字的範圍，不要變成整個元素的大框
+            const range = document.createRange();
+            range.selectNodeContents(n);
+            const t = range.getBoundingClientRect();
+            if (t.width && t.height) b = t;
+          }
         }
-        const box = [b.left + window.scrollX, b.top + window.scrollY, b.width, b.height].map(Math.round);
-        out.push({ text, y, box, ...(click ? { click: true } : {}), ...(lines > 1 ? { lines } : {}) });
+        const px = (x) => [x.left + window.scrollX, x.top + window.scrollY, x.width, x.height].map(Math.round);
+        const box = px(b);
+        const tbox = textBox && px(textBox);
+        out.push({ text, y, box, ...(click ? { click: true } : {}), ...(lines > 1 ? { lines } : {}), ...(tbox && tbox.join() !== box.join() ? { textBox: tbox } : {}) });
       }
       const width = document.documentElement.scrollWidth;
       return { width, height, scale: window.devicePixelRatio, anchors: out.sort((a, b) => a.y - b.y) };

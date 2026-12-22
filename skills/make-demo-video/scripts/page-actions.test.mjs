@@ -66,6 +66,10 @@ main{padding:80px 40px} li{cursor:pointer;list-style:none;padding:8px} .spacer{h
   <h2 style="font-size:16px">小字和<span style="font-size:40px">大字</span>混排</h2>
   <h2 style="font-size:20px">化學式H<sub>2</sub>O與平方m<sup>2</sup>標題</h2>
   <h2 style="font-size:16px">帶徽章<span style="display:inline-block;padding:8px 10px;font-size:12px">NEW</span>的標題</h2>
+  <h3 style="font-size:14px;margin:0"><span style="display:inline-block;padding:12px 6px">有內距的標籤</span></h3>
+  <h3 style="font-size:14px;margin:0">有隱藏字的標籤<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Built in now</span></h3>
+  <h2 style="font-size:20px"><span style="display:contents">用內容排版</span>的標題</h2>
+  <button aria-label="開啟設定面板" style="padding:15px 20px;font-size:15px">設定</button>
   <div class="spacer"></div>
 </main>
 <script>
@@ -112,6 +116,10 @@ test("capture --click：照步驟操作後截圖，錨點記下位置與能不�
     const [x, y, w, h] = copy.box;
     assert.ok(x >= 40 && y > result.box[1] && w > 0 && h > 0, `按鈕在標題下面：${copy.box}`);
     assert.ok(Math.abs(copy.y - y / data.height) < 0.001, "y 比例跟 box 對得上");
+    // 按鈕的 box 量整個按鈕（游標點哪裡都算），字本身另外記在 textBox：比按鈕矮、在按鈕裡面
+    assert.ok(copy.textBox, "按鈕有 padding，字的框跟按鈕不一樣");
+    const [tx, ty, tw, th] = copy.textBox;
+    assert.ok(th < h && tx >= x && ty >= y && tx + tw <= x + w && ty + th <= y + h, `字的框 ${copy.textBox} 要在按鈕 ${copy.box} 裡面、比較矮`);
     // 固定在頂端的導覽列：連結字很小也要收，而且位置在頁首
     const nav = find("關於我們");
     assert.equal(nav.click, true);
@@ -127,6 +135,18 @@ test("capture --click：照步驟操作後截圖，錨點記下位置與能不�
     assert.equal(find("一行裡有粗體的標題").lines, undefined);
     // 大小字混排、上下標、有 padding 的行內徽章也是一行
     for (const text of ["小字和大字混排", "化學式H2O與平方m2標題", "帶徽章NEW的標題"]) { assert.ok(find(text), `沒收到錨點「${text}」`); assert.equal(find(text).lines, undefined, text); }
+    // 框只量字本身：裡面那層標籤上下各 12px 的內距不算進去（不然字太小的檢查會把 14px 的字當成 38px）
+    const padded = find("有內距的標籤");
+    assert.ok(padded && padded.box[3] < 24, `框高 ${padded?.box[3]}，要接近字高、不含內距`);
+    // 給螢幕閱讀器的隱藏字（sr-only）不算進框，不然框會被拉到隱藏字溢出的位置
+    // display: contents 的元素沒有框，裡面的字不是隱藏字：框包住全部 8 個字（約 160px），不是只有後面 3 個字、也不是整個標題區塊
+    const contents = find("用內容排版的標題");
+    assert.ok(contents && contents.box[2] > 120 && contents.box[2] < 300 && contents.box[3] < 40, `框 ${contents?.box} 要包住全部的字`);
+    // 有 aria-label 的按鈕：box 量整個按鈕，看得到的字另記 textBox
+    const aria = find("開啟設定面板");
+    assert.ok(aria?.click && aria.textBox && aria.textBox[3] < aria.box[3], `按鈕 ${aria?.box}、字 ${aria?.textBox}`);
+    const sr = data.anchors.find((x) => x.text.startsWith("有隱藏字的標籤"));
+    assert.ok(sr && sr.box[3] < 24 && !sr.lines, `框高 ${sr?.box[3]}、${sr?.lines ?? 1} 行，要跟看得到的字一樣`);
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });
