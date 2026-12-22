@@ -1,7 +1,7 @@
 // 鏡頭模板展開與自動檢查的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandShots, lintShots, findAnchor, anchorMatches, readingUnits, holdNeeded, timelineNode } from "./shots.mjs";
+import { expandShots, lintShots, findAnchor, anchorMatches, readingUnits, holdNeeded, timelineNode, numberBox } from "./shots.mjs";
 
 const anchors = {
   "home.png": [{ text: "把想法 做成真的。", y: 0.02 }, { text: "做過一些 有意思的事。", y: 0.24 }, { text: "寫下來，才算真的想過。", y: 0.62 }],
@@ -571,4 +571,52 @@ test("手機幕寫了 to：記下 look（錨點佔截圖的比例、到達 to �
   list["r.png"] = [{ text: "兩行的標題", y: 0.5, box: [40, 1000, 200, 80], lines: 2 }];
   pages["r.png"] = { width: 400, height: 2000 };
   assert.equal(run([{ shot: "feature", heading: "看", image: "r.png", to: "兩行的標題" }])[0].look.lines, 2);
+});
+
+test("numberBox：stat 的 value 寫在截圖那段字的哪裡；不管千分位、大小寫、單位前的空白，要是完整的數字", () => {
+  // 照 capture.mjs 的寫法記每個數字：框的 x 用第幾個數字代替
+  const box = (text, value) => {
+    const nums = [...text.matchAll(/[$¥€£]?\d+(?:,\d{3})*(?:\.\d+)?[+%％×°]?/g)].map((m, i) => ({ text: m[0], box: [i, 0, 10, 10] }));
+    return numberBox({ text, nums }, value)?.[0] ?? null;
+  };
+  assert.equal(box("50+ data sources", "50+"), 0);
+  assert.equal(box("Over 6000+ users", "6,000+"), 0);
+  assert.equal(box("6,000+ users", "6000+"), 0);
+  assert.equal(box("96.8% uptime", "96.8%"), 0);
+  assert.equal(box("Raised $1.2m", "$1.2M"), 0, "不管大小寫");
+  assert.equal(box("降到 1.2秒", "1.2 秒"), 0, "單位前的空白");
+  assert.equal(box("Top 10 50+ sources", "50+"), 1, "前面有別的數字");
+  assert.equal(box("Since 2024, 50+ tools", "50+"), 1, "前一個數字後面的逗號不是千分位");
+  assert.equal(box("50 of 50+ tools", "50+"), 1, "寫法一樣的優先");
+  assert.equal(box("50+ data sources", "5"), null, "5 不在 50+ 裡");
+  assert.equal(box("96.8% uptime", "96"), null, "96 不是 96.8");
+  assert.equal(box("50.5% faster", "50"), null);
+  assert.equal(box("6,000 users", "6"), null, "6 不是 6,000");
+  assert.equal(box("v1.96.8% faster", "96.8%"), null, "前面接著小數點");
+  assert.equal(box("v1.2.3 released", "1.2"), null, "後面接著小數點");
+  assert.equal(box("5 more", "5M"), null, "單位要整個一樣");
+  assert.equal(box("50 sources", "50+"), null, "截圖上沒有 +");
+  assert.equal(box("沒有數字", "沒有"), null);
+  assert.equal(numberBox({ text: "50+ data sources" }, "50+"), null, "舊的錨點檔沒記數字的位置");
+});
+
+test("換鏡頭交棒：上一幕手機停在 to 時，數字寫在 to 裡的 stat 改用 iris 並交棒；作品卡的 zoom、結尾的 iris 也交棒；對不上、寫了轉場或 irisFrom、量不到 to 時照舊", () => {
+  const list = { "p.png": [{ text: "50+ 種資料來源", y: 0.3, box: [40, 600, 200, 30], nums: [{ text: "50+", box: [40, 600, 40, 30] }] }, { text: "支援的資料庫", y: 0.5, box: [40, 1000, 200, 30] }, { text: "聯絡我們", y: 0.8, box: [40, 1600, 120, 30] }] };
+  const pages = { "p.png": { width: 400, height: 2000 } };
+  const run = (scenes, pageOf = (img) => pages[img] || null) => expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf }).scenes;
+  const phone = { shot: "feature", heading: "看", image: "p.png", to: "50+ 種資料來源" };
+  const stat = { shot: "stat", heading: "種資料來源", value: "50+" };
+  const pick = (s) => ({ transition: s.transition, handoff: s.handoff });
+  assert.deepEqual(pick(run([phone, stat])[1]), { transition: "iris", handoff: [0.1, 0.3, 0.2, 0.315] }, "從那個數字的框接，不是整段 to");
+  assert.deepEqual(pick(run([{ ...phone, to: "種資料來源" }, stat])[1]).transition, "iris", "to 只寫了一部分，截圖上那段字有這個數字");
+  assert.deepEqual(pick(run([{ ...phone, to: "50+ 種支援的資料庫" }, stat])[1]), { transition: "cut", handoff: undefined }, "to 寫了數字，但對到的那段字沒有");
+  assert.deepEqual(pick(run([phone, { ...stat, value: "12" }])[1]), { transition: "cut", handoff: undefined }, "數字不在 to 裡：照原本的硬切");
+  assert.deepEqual(pick(run([phone, { ...stat, transition: "fade" }])[1]), { transition: "fade", handoff: undefined }, "寫了轉場就照寫的");
+  assert.deepEqual(pick(run([phone, stat], () => null)[1]), { transition: "cut", handoff: undefined }, "量不到 to 的位置");
+  assert.deepEqual(pick(run([{ shot: "hook", heading: "50+" }, stat])[1]), { transition: "push", handoff: undefined }, "上一幕不是手機：照開場後的 push");
+  assert.deepEqual(pick(run([phone, { shot: "card", heading: "作品", label: "A" }])[1]), { transition: "zoom", handoff: [0.1, 0.3, 0.6, 0.315] });
+  const cta = { shot: "cta", heading: "來用", image: "p.png", to: "聯絡我們" };
+  assert.deepEqual(pick(run([cta, { shot: "outro", heading: "GoNavi" }])[1]), { transition: "iris", handoff: [0.1, 0.8, 0.4, 0.815] });
+  assert.deepEqual(pick(run([cta, { shot: "outro", heading: "GoNavi", irisFrom: { x: 0.2, y: 0.2 } }])[1]), { transition: "iris", handoff: undefined }, "寫了 irisFrom 就照寫的");
+  assert.deepEqual(pick(run([{ shot: "feature", heading: "看", image: "p.png" }, { shot: "outro", heading: "GoNavi" }])[1]), { transition: "iris", handoff: undefined }, "上一幕沒寫 to");
 });

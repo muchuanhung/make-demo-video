@@ -71,6 +71,7 @@ main{padding:80px 40px} li{cursor:pointer;list-style:none;padding:8px} .spacer{h
   <h2 style="font-size:20px"><span style="display:contents">用內容排版</span>的標題</h2>
   <button aria-label="開啟設定面板" style="padding:15px 20px;font-size:15px">設定</button>
   <div class="spacer"></div>
+<h2>支援 <b>50</b>+ 種，共 30<br>20 種格式</h2>
 </main>
 <script>
   const input = document.querySelector("input");
@@ -145,6 +146,12 @@ test("capture --click：照步驟操作後截圖，錨點記下位置與能不�
     // 有 aria-label 的按鈕：box 量整個按鈕，看得到的字另記 textBox
     const aria = find("開啟設定面板");
     assert.ok(aria?.click && aria.textBox && aria.textBox[3] < aria.box[3], `按鈕 ${aria?.box}、字 ${aria?.textBox}`);
+    // 字裡的數字另外記位置：跨標籤的「<b>50</b>+」是同一個數字，換行隔開的不會黏在一起；沒有數字的不記
+    const nums = find("支援 50+ 種，共 30 20 種格式");
+    assert.deepEqual(nums?.nums.map((n) => n.text), ["50+", "30", "20"]);
+    const [n50, , n20] = nums.nums.map((n) => n.box);
+    assert.ok(n50[0] > nums.box[0] + 20 && n50[2] < 60 && n20[1] > n50[1] && n20[0] === nums.box[0], `數字的框 ${n50}、${n20} 要在整段 ${nums.box} 裡面`);
+    assert.equal(contents.nums, undefined);
     const sr = data.anchors.find((x) => x.text.startsWith("有隱藏字的標籤"));
     assert.ok(sr && sr.box[3] < 24 && !sr.lines, `框高 ${sr?.box[3]}、${sr?.lines ?? 1} 行，要跟看得到的字一樣`);
   } finally {

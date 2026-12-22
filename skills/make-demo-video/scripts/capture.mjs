@@ -134,6 +134,7 @@ try {
         let b = r;
         let textBox = null;
         let lines = 1;
+        const nums = [];
         // 有 aria-label 的按鈕也一樣：box 量整個按鈕，裡面看得到的字記在 textBox（輸入框沒有文字節點，維持整個元素）
         {
           // 一個框跟已經有的某一行上下重疊超過兩者較矮那個的一半，就是同一行：大小字混排、上下標、粗體都算同一行。
@@ -141,6 +142,8 @@ try {
           const rows = [];
           const u = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
           const walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+          const chars = []; // 看得到的字，一個字一格 [字, 文字節點, 第幾個字]，給下面找數字用
+          let last = null;
           for (let tn = walk.nextNode(); tn; tn = walk.nextNode()) {
             if (!tn.textContent.trim()) continue;
             // 給螢幕閱讀器的隱藏字（sr-only：裁成 1px）畫面上看不到，不算進框。
@@ -155,13 +158,27 @@ try {
             if (hiddenText) continue;
             const tr = document.createRange();
             tr.selectNodeContents(tn);
-            for (const c of tr.getClientRects()) {
+            // 兩段文字沒有緊接著（換行、中間有空隙）就隔開，「50」「20」不會黏成 5020；<b>50</b>+ 還是同一個數字
+            const parts = tr.getClientRects(), first = parts[0];
+            if (last && first && (first.left - last.right > 1 || first.left < last.left || first.top >= last.bottom || first.bottom <= last.top)) chars.push([" "]);
+            last = parts[parts.length - 1] || last;
+            for (let i = 0; i < tn.data.length; i++) chars.push([tn.data[i], tn, i]);
+            for (const c of parts) {
               if (!c.width || !c.height) continue;
               u.left = Math.min(u.left, c.left); u.top = Math.min(u.top, c.top); u.right = Math.max(u.right, c.right); u.bottom = Math.max(u.bottom, c.bottom);
               const row = rows.find((l) => Math.min(l.bottom, c.bottom) - Math.max(l.top, c.top) > Math.min(l.bottom - l.top, c.height) / 2);
               if (row) { row.top = Math.min(row.top, c.top); row.bottom = Math.max(row.bottom, c.bottom); }
               else rows.push({ top: c.top, bottom: c.bottom });
             }
+          }
+          // 字裡的每個數字另外記位置：換鏡頭交棒時，stat 的數字從這裡飛出來
+          for (const m of chars.map((c) => c[0]).join("").matchAll(/[$¥€£]?\d+(?:,\d{3})*(?:\.\d+)?[+%％×°]?/g)) {
+            const from = chars[m.index], to = chars[m.index + m[0].length - 1];
+            const nr = document.createRange();
+            nr.setStart(from[1], from[2]);
+            nr.setEnd(to[1], to[2] + 1);
+            const q = nr.getBoundingClientRect();
+            if (q.width && q.height) nums.push({ text: m[0], rect: q });
           }
           if (rows.length) {
             const tb = { left: u.left, top: u.top, width: u.right - u.left, height: u.bottom - u.top };
@@ -179,7 +196,7 @@ try {
         const px = (x) => [x.left + window.scrollX, x.top + window.scrollY, x.width, x.height].map(Math.round);
         const box = px(b);
         const tbox = textBox && px(textBox);
-        out.push({ text, y, box, ...(click ? { click: true } : {}), ...(lines > 1 ? { lines } : {}), ...(tbox && tbox.join() !== box.join() ? { textBox: tbox } : {}) });
+        out.push({ text, y, box, ...(click ? { click: true } : {}), ...(lines > 1 ? { lines } : {}), ...(tbox && tbox.join() !== box.join() ? { textBox: tbox } : {}), ...(nums.length ? { nums: nums.map((q) => ({ text: q.text, box: px(q.rect) })) } : {}) });
       }
       const width = document.documentElement.scrollWidth;
       return { width, height, scale: window.devicePixelRatio, anchors: out.sort((a, b) => a.y - b.y) };
