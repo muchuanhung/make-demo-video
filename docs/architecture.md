@@ -66,6 +66,7 @@ flowchart LR
 | `skills/make-demo-video/cuts/<id>/` | 剪法包：`meta.json`、`cut.md`、`thumb.png`，生成式剪法另有 `kit.html` |
 | `skills/make-demo-video/styles/` | 內建風格檔與面板用的縮圖 |
 | `skills/make-demo-video/player/` | 播放器：分鏡表＋風格 → 任一時間點的畫面 |
+| `skills/make-demo-video/export/` | 匯出資料夾時原樣複製給對方的檔案：算圖腳本、英文說明、授權 |
 | `skills/make-demo-video/scripts/` | 所有 Node 腳本與它們的測試 |
 | `examples/` | 範例分鏡表與 README 的 showreel |
 
@@ -117,6 +118,7 @@ flowchart TD
 - **多分頁平行算圖**（`parallel.mjs`）：同一個瀏覽器開 `--pages` 個分頁（預設照 CPU 核心數，最多 8 個），第 i 格固定交給第 i % N 個分頁，算好照順序寫進 ffmpeg。截圖大多在等瀏覽器的下一次畫面更新，多開分頁能把等待疊起來。實測（1280×720，一般剪法）：只量截圖時 8 個分頁的吞吐量 Mac（M4 Pro）約 3.8 倍、GitHub Actions 4 核機器約 2.7 倍；整支算圖（含開瀏覽器與 ffmpeg）在 Mac 上 weather-board 24 秒的片從 17.5 秒變 4.1 秒、操作示範範例從 24.0 秒變 4.5 秒。固定分配是因為 Chrome 放大截圖時的點陣化會受那個分頁先前畫過哪些格影響（最多差 6/255）：分配固定，重算時這些差異不會跟著變，只剩分頁同時點陣化偶發的 1/255。一格一格算（`--pages 1`）重算時本來也偶有細微差異（weather-board 實測 PSNR 52 dB 以上），所以兩種都不保證逐格位元相同。
 - **GIF 不從 MP4 轉**（`encode.mjs`）：算圖的 ffmpeg 把截圖分成兩路，一路壓 MP4，另一路縮成 GIF 的寬度和張數、用 ffv1 無損存成中間檔（放在系統暫存資料夾裡用 `mkdtemp` 開的私人資料夾，Linux 共用的 `/tmp` 才不會被別人先放連結），算完再轉 GIF，網點用最細的 bayer（`bayer_scale=5`）。從 MP4 轉時每格都帶著有損壓縮的細微雜訊，GIF「只重畫有變的區塊」（`diff_mode=rectangle`）幾乎省不了；預設粗細的網點則讓平面介面的色塊壓不下去、字邊長出顆粒；完全不加網點，大片漸層又會一圈一圈的色階。最細的 bayer 網點只加在調色盤裡沒有的顏色上，色塊和字一樣乾淨，漸層只鋪一層很淡的網點，檔案比完全不加多 3–10%。所以要做 GIF 時截圖改用 PNG：JPEG 的雜訊一樣會讓 GIF 變大。PNG 用 Chrome 的 `optimizeForSpeed`，像素跟一般 PNG 完全一樣，一張約 17 ms，比 Playwright 的 JPEG（約 34 ms）還快，只是檔案比較大。CDP 截圖要帶 `clip`：招牌片是先開分頁再改尺寸，不帶的話會截到視窗實際的大小。PNG 沒有色彩標記，MP4 要自己標成 BT.601（`bt470bg`），播放器才不會當成 BT.709 解碼。實測（2026-12，Mac M4 Pro）：三支 16:9 快速導覽 GIF 小 15–19%、算圖多 0.6–1.2 秒；weather-board 小 25%；招牌片 showreel（60fps、每格 3 張子格）小 13%，算圖從 18.4 秒變 23.5 秒左右，多約三成。GIF 太大時用 `--gif-colors 64` 再小兩成左右，漸層的網點會粗一點。
 - **1080p 只調像素密度**（`outputSize`，#57）：版面一律照 1280×720（直式 720×1280）的 CSS 尺寸排，`--size 1080` 或分鏡表的 `"size": 1080` 只把分頁的 `deviceScaleFactor` 調成 1.5，截出來就是 1920×1080，模板、攝影機、自動檢查都不用改。CDP 截圖的 `clip.scale` 要跟著像素密度，寫死 1 會截回 CSS 尺寸。招牌片要先讀 `SIGNATURE` 的尺寸才知道倍數，所以讀完再用新的像素密度重開分頁；`SIGNATURE` 的寬高限定 1280×720、720×1280、1080×1080（其他尺寸放大 1.5 倍可能變成奇數寬，libx264 不收）。合輯（`reel.mjs`）一律帶 `--size 720`，各段尺寸才接得起來。網頁截圖要夠清楚：手機截圖本來就是 2 倍，桌機截圖用 `capture.mjs --scale 2`；攝影機照「頁面寬佔畫面多少」換算，錨點檔一樣是 CSS 像素，所以 2 倍的截圖不用改分鏡表（同一支操作示範換成 2 倍截圖，構圖 SSIM 平均 0.996）。實測（2026-12，Mac M4 Pro）：GoNavi 快速導覽 MP4 2.15 → 3.57 MB、算圖約 1.9 倍；操作示範約 3 倍；招牌片 showreel 約 2 倍；GIF 大小幾乎不變。
+- **匯出資料夾**（`export.mjs`，#67）：給不想依賴這個工具的 repo。分鏡表先照平常的方式展開、排好運鏡，寫成 `data.js`；播放器跟 `buildPlayer` 用同一份 HTML（`playerHtml`），只是資料改讀 `data.js`、截圖改讀 `images/`。只留播放器會讀的欄位，`camera` 這種改了也沒作用的拿掉；播放器多讀一個欄位時，`export.test.mjs` 會提醒要加進清單。截圖只帶畫面用到的；錨點檔拿掉 `url`，截圖時的網址可能是本機、測試站或帶 token。`export/render.mjs` 是另外寫的小腳本，不 import 任何我們的檔案，編碼參數跟 `encode.mjs`、`render.mjs` 一樣，改那邊要一起改，`export.test.mjs` 會比對兩邊的參數；它也會在匯出的資料夾重出一次，跟 `render.mjs` 的結果逐格比對。
 - **音軌**：只有口述簡報有（旁白），其他剪法輸出無聲 MP4。
 
 ### 口述簡報（narrated-slides）
