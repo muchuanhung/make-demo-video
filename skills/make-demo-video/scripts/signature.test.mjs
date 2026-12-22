@@ -10,7 +10,7 @@ import { staticProblems, signatureProblems, textProblems, parsePsnr, resultLook,
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = "# 腳本\n\n1. 去哪吃好\n2. 宵夜吃什麼？\n3. 打開去哪吃好就知道。\n4. 1,534 個地點\n";
-const sig = (over = {}) => ({ concept: "一個點，長成一頓飯", width: 720, height: 1280, duration: 15, beat: 0.5, lines: [{ text: "打開去哪吃好就知道。", from: 9, to: 9.6 }], ...over });
+const sig = (over = {}) => ({ concept: "一個點，長成一頓飯", width: 720, height: 1280, duration: 15, beat: 0.5, lines: [{ text: "打開去哪吃好就知道。", from: 9, to: 11 }], ...over });
 
 test("staticProblems：骨架本身沒有違規", async () => {
   assert.deepEqual(staticProblems(await readFile(path.join(here, "../cuts/signature/kit.html"), "utf8")), []);
@@ -33,10 +33,11 @@ test("signatureProblems：設定正確時沒有問題", () => {
   assert.deepEqual(signatureProblems(sig(), SCRIPT), []);
 });
 
-test("signatureProblems：概念沒寫、關鍵句不在腳本、停不到 0.5 秒都擋下", () => {
+test("signatureProblems：概念沒寫、關鍵句不在腳本、停不夠讀完（0.5 秒＋每秒 6 個字）都擋下", () => {
   assert.match(signatureProblems(sig({ concept: "（一行概念）" }), SCRIPT)[0], /concept/);
   assert.match(signatureProblems(sig({ lines: [{ text: "打開就知道", from: 9, to: 10 }] }), SCRIPT).join(), /不在 script\.md/);
-  assert.match(signatureProblems(sig({ lines: [{ text: "1,534 個地點", from: 9, to: 9.4 }] }), SCRIPT).join(), /只有 0\.40 秒/);
+  assert.match(signatureProblems(sig({ lines: [{ text: "1,534 個地點", from: 9, to: 9.4 }] }), SCRIPT).join(), /完整出現只有 0\.40 秒，4 個字要停 1\.17 秒才讀得完/);
+  assert.match(signatureProblems(sig({ lines: [{ text: "打開去哪吃好就知道。", from: 9, to: 10 }] }), SCRIPT).join(), /只有 1\.00 秒，9 個字要停 2\.00 秒/, "字多的關鍵句要停更久");
   assert.match(signatureProblems(sig({ lines: [] }), SCRIPT).join(), /lines 是空的/);
 });
 

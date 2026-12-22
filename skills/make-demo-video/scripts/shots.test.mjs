@@ -27,16 +27,16 @@ test("節拍：沒寫秒數時用模板的預設拍數 × beat；寫了 beats �
     { shot: "hook", heading: "把想法\n做成真的。" },
     { shot: "card", heading: "曉行 Dawnline", beats: 3 },
   ]);
-  assert.equal(scenes[0].seconds, 1.2);
+  assert.equal(scenes[0].seconds, 2);
   assert.equal(scenes[1].seconds, 1.2);
 });
 
 test("節拍：beat 省略時用剪法的預設（沒給就 0.4），明寫時必須是大於 0 的有限數字", () => {
   const scenes = [{ shot: "hook", heading: "開場" }];
-  assert.equal(expandShots({ scenes }).scenes[0].seconds, 1.2);
+  assert.equal(expandShots({ scenes }).scenes[0].seconds, 2);
   assert.equal(expandShots({ scenes }).beat, 0.4);
-  assert.equal(expandShots({ scenes }, { defaultBeat: 0.5 }).scenes[0].seconds, 1.5);
-  assert.equal(expandShots({ scenes, beat: 0.6 }, { defaultBeat: 0.5 }).scenes[0].seconds, 1.8);
+  assert.equal(expandShots({ scenes }, { defaultBeat: 0.5 }).scenes[0].seconds, 2.5);
+  assert.equal(expandShots({ scenes, beat: 0.6 }, { defaultBeat: 0.5 }).scenes[0].seconds, 3);
   for (const beat of [0, -0.4, "0.4", null, Infinity]) {
     const { problems } = expandShots({ scenes, beat });
     assert.ok(problems.some((p) => /beat 要是大於 0 的有限數字/.test(p)), `beat=${JSON.stringify(beat)} 要報錯`);
@@ -65,24 +65,24 @@ test("跨鏡頭銜接：intro 的手機先停在上一句出現的位置，後�
   ]);
   const keys = scenes[1].scroll;
   assert.equal(keys[0].a, 0.02);
-  // 前 45% 只慢慢捲一點點（不是死停，也不是馬上捲走）
-  assert.ok(keys[1].at >= 0.4);
-  assert.deepEqual(keys[1], { at: 0.45, a: 0.02, sh: 0.06 }, "慢慢捲照螢幕高度，截圖多長都捲一樣多");
+  // 前 45% 停在銜接的位置不動（快速導覽停住時完全不動），後半才捲到 to
+  assert.deepEqual(keys[1], { at: 0.45, a: 0.02 });
   assert.equal(keys.at(-1).a, 0.24);
 });
 
-test("feature、content 開頭的慢慢捲也照螢幕高度：從銜接的位置往下捲一點，不跟著截圖長度變", () => {
+test("快速導覽停住時完全不動：feature、content 開頭停在起點，不慢慢捲", () => {
   const { scenes } = expand([
     { shot: "hook", heading: "把想法\n做成真的。" },
     { shot: "intro", heading: "洪睦筌", image: "home-dark.png", to: "做過一些有意思的事" },
     { shot: "feature", heading: "做過一些有意思的事", image: "home-dark.png" },
     { shot: "content", heading: "做過一些有意思的事", image: "home-dark.png" },
   ]);
-  // 第二格跟起點同一個位置，只多往下捲幾個螢幕高度
+  // 第二格跟起點同一個位置
   const { at: _a, ...feature } = scenes[2].scroll[0];
   const { at: _c, ...content } = scenes[3].scroll[0];
-  assert.deepEqual(scenes[2].scroll[1], { at: 0.3, ...feature, sh: 0.04 });
-  assert.deepEqual(scenes[3].scroll[1], { at: 0.15, ...content, sh: 0.02 });
+  assert.deepEqual(scenes[2].scroll[1], { at: 0.3, ...feature });
+  assert.deepEqual(scenes[3].scroll[1], { at: 0.15, ...content });
+  assert.ok(scenes.every((s) => !(s.scroll || []).some((k) => "sh" in k)), "不再有慢慢捲的 sh");
 });
 
 test("狀態切換：一句話展開成兩幕（切換前、斜切到切換後），第二幕的字已經在畫面上", () => {
@@ -99,7 +99,7 @@ test("狀態切換：一句話展開成兩幕（切換前、斜切到切換後�
   assert.equal(after.transition, "wipe");
   assert.equal(after.tone, "base");
   assert.equal(after.settled, true);
-  assert.equal(rows[1].start, 1.2);
+  assert.equal(rows[1].start, 2);
   assert.equal(Math.round((before.seconds + after.seconds) * 100) / 100, rows[1].seconds);
 });
 
@@ -121,10 +121,10 @@ test("檢查：toggle 少了 after、模板名稱打錯都是錯誤", () => {
   assert.match(expand([{ shot: "nope", heading: "a" }]).problems[0], /shot 只能是/);
 });
 
-test("檢查：標題出完後停留不到 0.5 秒會警告", () => {
+test("檢查：標題出完後停不夠讀完會警告（3 個字要停 1 秒）", () => {
   const b = expand([{ shot: "intro", heading: "洪睦筌", image: "home.png" }, { shot: "card", heading: "曉行 Dawnline", beats: 1 }]);
   const w = lintShots(b);
-  assert.ok(w.some((x) => x.row === 1 && /0\.5 秒/.test(x.message)), JSON.stringify(w));
+  assert.ok(w.some((x) => x.row === 1 && /3 個字要停 1\.00 秒/.test(x.message)), JSON.stringify(w));
 });
 
 test("檢查：相鄰兩個手機鏡頭用同一張圖又同一個版面會警告；同一種模板連用 3 次會警告", () => {
@@ -150,9 +150,17 @@ test("檢查：同一種底色連續超過 3 幕會警告", () => {
   assert.ok(w.some((x) => x.row === 3 && /底色/.test(x.message)), JSON.stringify(w));
 });
 
-test("檢查：平均一個鏡頭超過 1.6 秒會警告節奏太慢", () => {
-  const w = lintShots(expand([{ shot: "card", heading: "a", seconds: 3 }, { shot: "card", heading: "b", seconds: 3 }]));
-  assert.ok(w.some((x) => x.row === null && /平均/.test(x.message)), JSON.stringify(w));
+test("檢查：平均一個鏡頭超過 2.5 秒才警告節奏太慢，一個鏡頭最長 3.5 秒", () => {
+  const avg = (s) => lintShots(expand([{ shot: "card", heading: "a", seconds: s }, { shot: "card", heading: "b", seconds: s }]));
+  assert.ok(avg(2.6).some((x) => x.row === null && /平均一個鏡頭 2\.6 秒，太慢；快節奏平均 1–2\.5 秒/.test(x.message)), JSON.stringify(avg(2.6)));
+  assert.ok(!avg(2.4).some((x) => x.row === null && /平均/.test(x.message)), "2.4 秒照新的停留時間是正常的");
+  assert.ok(avg(3.6).some((x) => /3\.6 秒太長，快節奏的鏡頭最長 3\.5 秒/.test(x.message)));
+  assert.ok(!avg(3.4).some((x) => /太長/.test(x.message)));
+  // 16 個字的標題要停 3.17 秒：照「加 N 拍」加到讀得完（9 拍 3.6 秒）不說太長，再多才說
+  const long = (beats) => lintShots(expand([{ shot: "card", heading: "一二三四五六七八九十一二三四五六", beats }])).filter((x) => x.row === 0).map((x) => x.message).join("\n");
+  assert.match(long(8), /要停 3\.17 秒才讀得完；加 1 拍/);
+  assert.equal(long(9), "");
+  assert.match(long(10), /4 秒太長/);
 });
 
 test("狀態切換不自動銜接上一句（避免停在前一張作品卡的段落），沒寫 to 就停在頂端", () => {
@@ -161,9 +169,9 @@ test("狀態切換不自動銜接上一句（避免停在前一張作品卡的�
     { shot: "toggle", heading: "切換深淺色", image: "home-dark.png", after: "home.png" },
   ]);
   assert.equal(scenes[1].scroll[0].y, 0);
-  // 斜切那一刻兩張圖停在同一個位置，之後繼續慢慢捲
-  assert.deepEqual(scenes[1].scroll.at(-1), { at: 1, y: 0, sh: 0.04 });
-  assert.deepEqual(scenes[2].scroll.map(({ y, sh }) => ({ y, sh })), [{ y: 0, sh: 0.04 }, { y: 0, sh: 0.12 }], "慢慢捲照螢幕高度，截圖多長都捲一樣多");
+  // 斜切那一刻兩張圖停在同一個位置；停住時完全不動
+  assert.deepEqual(scenes[1].scroll.at(-1), { at: 1, y: 0 });
+  assert.deepEqual(scenes[2].scroll.map(({ at, ...k }) => k), [{ y: 0 }, { y: 0 }]);
 });
 
 test("單頁網站：同一張長圖、捲到差不多的位置才警告", () => {
@@ -258,7 +266,7 @@ test("重複的錨點：狀態切換後的截圖用它自己的 from 位置往�
     { shot: "toggle", heading: "切換深淺色", image: "dup.png", after: "dup-after.png", from: "Main features", to: "AI assistant" },
   ]);
   assert.equal(scenes[1].scroll[0].a, 0.649);
-  assert.deepEqual(scenes[2].scroll[0], { at: 0, a: 0.35, sh: 0.04 }, "切換後從自己的 from 位置開始，慢慢捲照螢幕高度");
+  assert.deepEqual(scenes[2].scroll[0], { at: 0, a: 0.35 }, "切換後從自己的 from 位置開始");
 });
 
 test("作品卡：寫了 align: center 就帶給 player（卡片與字整組置中），沒寫就不帶", () => {
@@ -281,7 +289,7 @@ test("stat：拆解數字的前後綴、小數位與千分位；看不懂的字�
   assert.equal(parseStat("1 到 3"), null);
 });
 
-test("stat：展開成 stat 幕，預設 4 拍、深色底、從 0 開始跳（start 可以改）；value 看不懂或沒寫時報錯", () => {
+test("stat：展開成 stat 幕，預設 6 拍、深色底、從 0 開始跳（start 可以改）；value 看不懂或沒寫時報錯", () => {
   const { scenes, problems } = expand([
     { shot: "hook", heading: "去哪吃好" },
     { shot: "stat", value: "1,534", heading: "個地點" },
@@ -289,7 +297,7 @@ test("stat：展開成 stat 幕，預設 4 拍、深色底、從 0 開始跳（s
   ]);
   assert.deepEqual(problems, []);
   assert.equal(scenes[1].kind, "stat");
-  assert.equal(scenes[1].seconds, 1.6);
+  assert.equal(scenes[1].seconds, 2.4);
   assert.equal(scenes[1].tone, "invert");
   assert.deepEqual(scenes[1].count, { prefix: "", to: 1534, decimals: 0, group: true, suffix: "", from: 0 });
   assert.equal(scenes[2].count.from, 50);
@@ -298,7 +306,7 @@ test("stat：展開成 stat 幕，預設 4 拍、深色底、從 0 開始跳（s
   assert.match(expand([{ shot: "stat", heading: "使用者" }]).problems.join(), /少了 value/);
 });
 
-test("stat：數字跳完（0.1＋0.9 秒）後要停夠 0.5 秒，3 拍太短會提醒", () => {
+test("stat：數字跳完（0.1＋0.9 秒）後要停夠讀完說明，3 拍太短會提醒；預設 6 拍", () => {
   const short = expand([{ shot: "stat", value: "1,534", heading: "個地點", beats: 3 }]);
   assert.match(lintShots(short).map((w) => w.message).join(), /只停 0\.20 秒/);
   const ok = expand([{ shot: "stat", value: "1,534", heading: "個地點" }]);
@@ -307,8 +315,8 @@ test("stat：數字跳完（0.1＋0.9 秒）後要停夠 0.5 秒，3 拍太短�
 
 test("stat：說明用 \\n 分成幾行時，每行間隔也算進完整出現的時間", () => {
   // 說明到第 4 行才會比數字晚出完
-  const many = expand([{ shot: "stat", value: "1,534", heading: "一\n二\n三\n四\n五\n六\n七", beats: 4 }]);
-  const one = expand([{ shot: "stat", value: "1,534", heading: "一二三四五六七", beats: 4 }]);
+  const many = expand([{ shot: "stat", value: "1,534", heading: "一\n二\n三\n四\n五", beats: 6 }]);
+  const one = expand([{ shot: "stat", value: "1,534", heading: "一二三四五", beats: 6 }]);
   const left = (r) => lintShots(r).map((w) => w.message).join();
   assert.equal(left(one), "");
   assert.match(left(many), /只停/);
@@ -343,19 +351,23 @@ test("閱讀量：中文一字一個、英文與數字一個詞一個，粗體�
   assert.equal(readingUnits("曉行 Dawnline"), 3);
   assert.equal(readingUnits("AI STYLING", ["上傳照片", "腰帶"]), 8);
   assert.equal(readingUnits(undefined, []), 0);
-  // 字少時至少 0.5 秒；字多時照字數，12 字 0.72 秒、20 字 1.2 秒
-  assert.equal(holdNeeded(4), 0.5);
-  assert.equal(holdNeeded(12), 0.72);
-  assert.equal(holdNeeded(20), 1.2);
+  // 0.5 秒看到字，再每秒讀 6 個字：1 字 0.67 秒、6 字 1.5 秒、12 字 2.5 秒
+  assert.equal(holdNeeded(0), 0.5);
+  assert.equal(holdNeeded(1), 0.67);
+  assert.equal(holdNeeded(6), 1.5);
+  assert.equal(holdNeeded(12), 2.5);
 });
 
 test("停留時間照字數算：字多的標題停不夠時，提醒要加幾拍", () => {
   const long = expand([{ shot: "content", heading: "選方案、預約付款、到店體驗一次搞定", image: "home.png", beats: 3, to: "x" }]);
   const msg = lintShots(long).filter((w) => w.row === 0).map((w) => w.message).join();
-  assert.match(msg, /15 個字要停 0\.90 秒才讀得完；加 1 拍/);
+  assert.match(msg, /15 個字要停 3\.00 秒才讀得完；加 \d+ 拍/);
   // 同一句給夠拍數就不提醒停留時間
-  const ok = expand([{ shot: "content", heading: "選方案、預約付款、到店體驗一次搞定", image: "home.png", beats: 5, to: "x" }]);
+  const ok = expand([{ shot: "content", heading: "選方案、預約付款、到店體驗一次搞定", image: "home.png", beats: 9, to: "x" }]);
   assert.doesNotMatch(lintShots(ok).map((w) => w.message).join(), /讀得完/);
+  // 小標算半個字：4 個字＋4 個字的小標＝6 個字，要停 1.5 秒
+  const kicker = expand([{ shot: "card", heading: "一二三四", kicker: "五六七八", beats: 3 }]);
+  assert.match(lintShots(kicker).filter((w) => w.row === 0).map((w) => w.message).join(), /4 個字加上小標、標籤、副標要停 1\.50 秒才讀得完/);
 });
 
 test("一幕只講一件事：標題太長、或標題加小標與標籤總共超過 16 個字就提醒；名字加技術標籤這種短的不算", () => {
@@ -385,7 +397,7 @@ test("口述簡報：slide-title、slide-points 展開成 title、points 幕，�
   assert.equal(scenes[0].wave, undefined);
   assert.equal(scenes[1].kicker, "01 — 本週");
   assert.ok(rows.every((r) => r.narrated));
-  assert.deepEqual(lintShots({ rows, beat: 0.4 }), [], "旁白頁不套快節奏的規則（最長 3 秒、平均 1–1.8 秒）");
+  assert.deepEqual(lintShots({ rows, beat: 0.4 }), [], "旁白頁不套快節奏的規則（最長 3.5 秒、平均 1–2.5 秒）");
 });
 
 test("口述簡報：slide-image 展開成 image 幕，帶著簡報圖、旁白算好的秒數、字幕與聲波", () => {
@@ -502,7 +514,7 @@ test("手機幕寫了 to：記下 look（錨點佔截圖的比例、到達 to �
   const pages = { "p.png": { width: 400, height: 2000 } };
   const run = (scenes, pageOf = (img) => pages[img] || null) => expandShots(board(scenes), { anchorsOf: (img) => list[img] || null, pageOf }).scenes;
   const box = [0.1, 0.5, 0.6, 0.52];
-  for (const [shot, at] of [["intro", 0.95], ["feature", 1], ["content", 0.9], ["cta", 0.45]]) {
+  for (const [shot, at] of [["intro", 0.95], ["feature", 0.85], ["content", 0.9], ["cta", 0.45]]) {
     const [s] = run([{ shot, heading: "看定價", image: "p.png", to: "定價方案" }]);
     assert.deepEqual(s.look, { text: "定價方案", at, box }, shot);
   }
@@ -517,4 +529,8 @@ test("手機幕寫了 to：記下 look（錨點佔截圖的比例、到達 to �
   const missing = run([{ shot: "toggle", heading: "切換", image: "p.png", after: "q.png", to: "定價方案" }]);
   assert.deepEqual(missing[0].look, { text: "定價方案", at: 0, box }, "前半照常");
   assert.ok(!("look" in missing[1]), "後半找不到 to 不記 look");
+  // 換行的錨點把行數帶給畫面檢查（量一行多高）
+  list["r.png"] = [{ text: "兩行的標題", y: 0.5, box: [40, 1000, 200, 80], lines: 2 }];
+  pages["r.png"] = { width: 400, height: 2000 };
+  assert.equal(run([{ shot: "feature", heading: "看", image: "r.png", to: "兩行的標題" }])[0].look.lines, 2);
 });

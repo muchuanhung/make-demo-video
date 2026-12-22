@@ -61,6 +61,11 @@ main{padding:80px 40px} li{cursor:pointer;list-style:none;padding:8px} .spacer{h
   <ul id="list"></ul>
   <section id="result"></section>
   <div style="height:60px;overflow:auto"><button style="display:block;height:40px">選單第一項</button><button style="display:block;height:40px">選單第二項</button><button style="display:block;height:40px">捲到才看得到</button></div>
+  <h2 style="width:150px;font-size:24px">換成兩行的區塊標題</h2>
+  <h2 style="font-size:24px">一行裡有<strong style="font-size:30px">粗體</strong>的標題</h2>
+  <h2 style="font-size:16px">小字和<span style="font-size:40px">大字</span>混排</h2>
+  <h2 style="font-size:20px">化學式H<sub>2</sub>O與平方m<sup>2</sup>標題</h2>
+  <h2 style="font-size:16px">帶徽章<span style="display:inline-block;padding:8px 10px;font-size:12px">NEW</span>的標題</h2>
   <div class="spacer"></div>
 </main>
 <script>
@@ -115,6 +120,13 @@ test("capture --click：照步驟操作後截圖，錨點記下位置與能不�
     // 捲動容器裡露出一部分的收，整個被遮住的不收
     assert.ok(find("選單第二項"), "露出一部分的選項要收");
     assert.equal(find("捲到才看得到"), undefined, "被捲動容器整個遮住的不收");
+    // 換行的字記下有幾行（量一行的高度用）；一行的不記
+    assert.equal(find("換成兩行的區塊標題").lines, 2);
+    assert.equal(result.lines, undefined);
+    // 同一行裡的粗體多一個框、上緣不一樣，還是算一行
+    assert.equal(find("一行裡有粗體的標題").lines, undefined);
+    // 大小字混排、上下標、有 padding 的行內徽章也是一行
+    for (const text of ["小字和大字混排", "化學式H2O與平方m2標題", "帶徽章NEW的標題"]) { assert.ok(find(text), `沒收到錨點「${text}」`); assert.equal(find(text).lines, undefined, text); }
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

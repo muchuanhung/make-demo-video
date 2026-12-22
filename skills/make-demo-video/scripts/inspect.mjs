@@ -10,6 +10,9 @@ const SLACK = 1.5;
 export const LOOK_VISIBLE = 0.9;
 /** to 那段字被畫面上的其他字蓋住超過這個比例，就提醒。 */
 export const LOOK_COVERED = 0.1;
+/** to 那段字在畫面上一行至少要這麼高（CSS 像素，等於 720p 畫面的像素；1080p 是同一個版面放大）。
+ * 量過 24 份分鏡表：中位數 18.5px，14px 以下在 GIF 縮小後就糊成一條線。只提醒，不擋。 */
+export const MIN_LINE_PX = 14;
 /** 手機進場、轉場至少要這麼久才停好；到達 to 的那一格不早於這個時間（秒，從這一幕的動畫開始算）。 */
 const SETTLE = 0.5;
 
@@ -145,9 +148,10 @@ const meet = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b
  * measureLook 的結果 → 提醒：to 那段字露出太少（藏在網頁左右兩邊、捲過頭、還沒捲到、手機超出畫面），或被畫面上的字蓋住。
  * box 是錨點佔截圖寬高的比例：x 超出 0–1 就是網頁上藏在左右兩邊的字，截圖裡本來就看不到。
  * @param {{ look: object, screen: object, frame: object, covers: object[], island?: object | null } | null} m
- * @param {{ text: string, where: string, box?: number[] }} info
+ * lines 是 to 那段字在截圖上排成幾行（capture.mjs 量的），用來算一行多高。
+ * @param {{ text: string, where: string, box?: number[], lines?: number }} info
  */
-export function lookProblems(m, { text, where, box = [0, 0, 1, 1] }) {
+export function lookProblems(m, { text, where, box = [0, 0, 1, 1], lines = 1 }) {
   if (!m) return [];
   const whole = area(m.look);
   if (!whole) return [];
@@ -170,6 +174,9 @@ export function lookProblems(m, { text, where, box = [0, 0, 1, 1] }) {
   if (covered > LOOK_COVERED) return [`${where}：手機停住時 to「${text}」有 ${Math.round(covered * 100)}% 被畫面上的字蓋住；換 layout，或 to 改成同一區塊裡沒被蓋住的字`];
   const underIsland = m.island ? area(meet(shown, m.island)) / whole : 0;
   if (underIsland > LOOK_COVERED) return [`${where}：手機停住時 to「${text}」有 ${Math.round(underIsland * 100)}% 被手機的動態島蓋住；調大 phoneScale 或換 layout`];
+  // 看得到但太小：截圖縮進手機螢幕後，網頁上的內文常常只剩 10px 上下
+  const line = (m.look.bottom - m.look.top) / Math.max(1, lines);
+  if (line < MIN_LINE_PX - 1e-6) return [`${where}：手機停住時 to「${text}」在畫面上一行只有 ${Math.floor(line)}px 高，看不清楚；layout 改 big 推近、調大 phoneScale，或 to 換成大一點的字`];
   return [];
 }
 
@@ -241,7 +248,7 @@ export async function inspectPage(page, board) {
     if (p.texts) for (const message of textProblems(await page.evaluate(measureTexts, p.index), where, seen, { row, phone: scene?.kind === "phone" })) warnings.push({ row, message });
     // toggle 的兩個半幕是同一幕（同一個 row）：同一幕只提醒一次
     if (p.look && !lookSeen.has(row)) {
-      const found = lookProblems(await page.evaluate(measureLook, { index: p.index, box: scene.look.box }), { text: scene.look.text, where, box: scene.look.box });
+      const found = lookProblems(await page.evaluate(measureLook, { index: p.index, box: scene.look.box }), { text: scene.look.text, where, box: scene.look.box, lines: scene.look.lines });
       if (found.length) lookSeen.add(row);
       for (const message of found) warnings.push({ row, message });
     }

@@ -633,8 +633,8 @@ test('鏡頭模板：分鏡卡顯示模板中文名稱、照拍數換算秒數�
   const fs = fakeFs(on)
   engine(on, fs, {
     lint: [
-      { row: 1, message: '第 2 幕：標題完整出現後只停 0.30 秒，至少要 0.5 秒' },
-      { row: null, message: '平均一個鏡頭 1.8 秒，太慢' },
+      { row: 1, message: '第 2 幕：標題完整出現後只停 0.30 秒，3 個字要停 1.00 秒才讀得完；加 2 拍（beats +2）或刪字' },
+      { row: null, message: '平均一個鏡頭 2.6 秒，太慢' },
     ],
   })
   await begin($)
@@ -654,9 +654,9 @@ test('鏡頭模板：分鏡卡顯示模板中文名稱、照拍數換算秒數�
   await ui.redraw()
   expect((await ui.find({ type: 'Text', text: /開場標語/ }))?.text).toContain('1 ・ 開場標語')
   const seconds = (await ui.findAll({ type: 'Text', text: /^\s*[\d.]+s\s*$/ })).map(found => found.text.trim())
-  expect(seconds).toEqual(['1.2s', '0.8s', '2s', '1.6s'])
+  expect(seconds).toEqual(['2s', '0.8s', '2s', '2.4s'])
   expect((await ui.find({ type: 'Text', text: /只停 0\.30 秒/ }))?.text).toContain('⚠')
-  expect((await ui.find({ type: 'Text', text: /平均一個鏡頭/ }))?.text).toContain('1.8 秒')
+  expect((await ui.find({ type: 'Text', text: /平均一個鏡頭/ }))?.text).toContain('2.6 秒')
 
   await ui.press({ key: 'edit-1' })
   await ui.input({ key: 'edit-input-1', text: 'Weather Board', kind: 'submit' })
@@ -1220,7 +1220,7 @@ test('分鏡卡秒數 − ＋：模板幕一次一拍、其他幕一次 0.5 秒�
   const saved = () => (JSON.parse(fs.files.get('docs/demo/storyboard.json')!.text) as { scenes: Record<string, unknown>[] }).scenes
   expect((await ui.find({ type: 'Text', text: /3 幕 5 秒/ }))?.text).toContain('storyboard.json')
 
-  // 功能標註預設 5 拍（2s）：＋ 一次加一拍；超過 3 秒也能加（自動檢查會提醒），到 12 拍 ＋ 消失
+  // 功能標註預設 5 拍（2s）：＋ 一次加一拍；超過 3.5 秒也能加（自動檢查會提醒），到 12 拍 ＋ 消失
   const before = runs.length
   await ui.press({ key: 'longer-0' })
   expect(saved()[0]?.beats).toBe(6)

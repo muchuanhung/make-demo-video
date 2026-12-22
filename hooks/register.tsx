@@ -164,15 +164,15 @@ function parseScript(text: string): string[] {
 
 /** 鏡頭模板的中文名稱與預設拍數（跟 skills/make-demo-video/scripts/shots.mjs 的 SHOTS 一致）。 */
 const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[] }> = {
-  hook: { label: '開場標語', beats: 3 },
+  hook: { label: '開場標語', beats: 5 },
   intro: { label: '介紹', beats: 5 },
-  card: { label: '作品卡', beats: 3 },
-  toggle: { label: '狀態切換', beats: 4 },
+  card: { label: '作品卡', beats: 5 },
+  toggle: { label: '狀態切換', beats: 5 },
   feature: { label: '功能標註', beats: 5 },
-  content: { label: '內容頁', beats: 4 },
-  cta: { label: '號召行動', beats: 3 },
+  content: { label: '內容頁', beats: 5 },
+  cta: { label: '號召行動', beats: 5 },
   outro: { label: '結尾', beats: 5 },
-  stat: { label: '數字', beats: 4 },
+  stat: { label: '數字', beats: 6 },
   // 操作示範（walkthrough.mjs）
   reveal: { label: '結果先上', beats: 2 },
   home: { label: '現場', beats: 6 },

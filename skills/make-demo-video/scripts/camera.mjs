@@ -7,7 +7,7 @@ import { readingUnits, holdNeeded } from "./shots.mjs";
 //
 // 分兩半：
 // - planCamera（Node 端）：把分鏡寫的運鏡（「第 0.5 秒起花 1 秒推近到『高雄市』、2 倍」）排成關鍵格，
-//   檢查「同一時間只有一種運鏡」、換方向前有沒有停、會不會推出截圖外；沒有運鏡的空檔自動補上慢慢推近的漂移。
+//   檢查「同一時間只有一種運鏡」、換方向前有沒有停、會不會推出截圖外；沒有運鏡的空檔補上停住的關鍵格（DRIFT_PER_SECOND 是 0，攝影機不動）。
 // - cameraRuntime（瀏覽器與 Node 共用）：照關鍵格算第 t 秒的攝影機與圖片的位置。整個函式會被轉成字串
 //   塞進播放器頁面，所以裡面不能用到外面的變數或 import。
 
@@ -58,8 +58,9 @@ export function cameraRuntime() {
 const { at: cameraAt, view: cameraView, minZoom } = cameraRuntime();
 export { cameraAt, cameraView };
 
-// 停住的時候也要慢慢動：每秒推近 1.5%，完全靜止的畫面會像當掉。
-export const DRIFT_PER_SECOND = 0.015;
+// 停住的時候完全不動：操作示範要讓人讀清楚畫面上的字，慢慢推近會讓字的邊緣一直變（招牌片才保留漂移）。
+// 沒有運鏡的空檔仍記成 drift 關鍵格，之後要恢復漂移只改這個數字。
+export const DRIFT_PER_SECOND = 0;
 const MAX_ZOOM = 4;
 
 const round = (x) => Math.round(x * 10000) / 10000;
@@ -142,7 +143,7 @@ export function planCamera(scene, { start, page, frame, beat, findAnchor }) {
     const target = targetOf(m, page, findAnchor);
     if (target.error) { problems.push(`${label}：${target.error}`); return; }
 
-    // 運鏡之前的空檔：慢慢漂移
+    // 運鏡之前的空檔：停住（DRIFT_PER_SECOND）
     if (m.at > t) {
       cur = drift(cur, m.at - t);
       keys.push({ t: round(m.at), ...cur, ease: "drift" });
@@ -310,7 +311,7 @@ export function planMarks(scene, { cam, page, frame, findAnchor, lumaOf = () => 
     if (!visible(target.rect, clampCamera(cameraAt(cam, end), frame, page), frame, page)) {
       warnings.push(`${label}：劃完時「${m.to}」不在畫面裡；先用 camera 把攝影機移過去`);
     }
-    // 劃完要停夠讓人讀完（跟快節奏導覽同一個算法：每個字 0.06 秒，至少 0.5 秒）
+    // 劃完要停夠讓人讀完（跟快節奏導覽同一個算法：0.5 秒＋每秒 6 個字）
     const need = holdNeeded(readingUnits(m.to));
     if (scene.seconds - end < need - 1e-6) {
       warnings.push(`${label}：劃完只剩 ${round(scene.seconds - end)} 秒，「${m.to}」要停 ${need} 秒才讀得完；提早劃或把這一幕拉長`);
