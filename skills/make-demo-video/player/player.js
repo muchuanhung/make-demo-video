@@ -166,8 +166,14 @@
       if (scene.align) node.dataset.align = scene.align;
       if (scene.kicker) node.append(enter(el("div", "kicker", scene.kicker), 0.05));
       const num = el("div", "num", scene.value);
-      if (scene.count) anims.push({ kind: "count", n: num, at: 0.1, dur: 0.9, ...scene.count });
-      node.append(enter(num, 0.1, "snap", 0.22));
+      if (scene.handoff) {
+        // 交棒：上一幕手機上的這個數字放大、飛到數字的位置，飛的時候就是最後的值（不從 start 跳）
+        anims.push({ kind: "handoff", n: num });
+        node.append(num);
+      } else {
+        if (scene.count) anims.push({ kind: "count", n: num, at: 0.1, dur: 0.9, ...scene.count });
+        node.append(enter(num, 0.1, "snap", 0.22));
+      }
       const rule = el("div", "rule");
       anims.push({ kind: "rule", n: rule, at: 0.1, dur: 0.9 });
       node.append(rule);
@@ -197,6 +203,10 @@
         const img = el("img");
         img.src = D.images?.[scene.image] ?? scene.image;
         screen.append(img);
+        // 交棒用：下一幕要從截圖上的某個框接（handoff）時，一個透明方塊蓋在那裡、跟著截圖捲動，換幕時量它在畫面上的位置
+        const box = D.scenes[index + 1]?.handoff;
+        const probe = box ? el("div", "handoff-probe") : null;
+        if (probe) screen.append(probe);
         phone.append(screen, el("i", "island"));
         device.append(phone);
         // 前一幕也是手機時手機留在原位，不重新進場，看起來像同一支手機一直在畫面上。
@@ -206,7 +216,7 @@
         const phoneIn = scene.phoneIn || (keep ? "keep" : tr === "push" ? "lift" : tr === "blur" ? "right" : "zoomin");
         if (phoneIn !== "keep") enter(phone, phoneIn === "right" ? 0.1 : 0, phoneIn);
         const keys = scene.scroll && scene.scroll.length ? scene.scroll : [{ at: 0, y: 0 }, { at: 1, y: 0 }];
-        anims.push({ kind: "phone", phone, screen, img, keys, seed: index });
+        anims.push({ kind: "phone", phone, screen, img, keys, seed: index, probe, box });
         const tags = scene.tags || [];
         if (tags.length) node.classList.add("has-tags");
         const k = fit(tags.map((_, i) => 0.35 + i * 0.22));
@@ -417,7 +427,7 @@
     stage.append(node);
     // zoom、blur 轉場先讓前一幕走：新一幕的動畫晚一點開始（跟 shots.mjs 的 TIMING.animDelay 一致）。
     const delay = scene.settled ? 0 : ({ zoom: 0.18, blur: 0.12 })[tr] || 0;
-    scenes.push({ node, anims, start: cursorTime, dur, tr, trDur: TRANSITIONS[tr] ?? 0.3, delay, from: scene.from || { x: 0.5, y: 0.62 }, halo: node.querySelector(".halo") });
+    scenes.push({ node, anims, start: cursorTime, dur, tr, trDur: TRANSITIONS[tr] ?? 0.3, delay, from: scene.from || { x: 0.5, y: 0.62 }, halo: node.querySelector(".halo"), handoff: Boolean(scene.handoff) && index > 0 });
     cursorTime += dur;
   }
 
@@ -494,6 +504,10 @@
     const { ty: raw } = track(keys, clamp(lt / dur), { ty: 0 }, easeInOut);
     const ty = Math.max(0, Math.min(ih - sh, raw));
     a.img.style.transform = `translateY(${-ty}px)`;
+    if (a.probe) {
+      const [x0, y0, x1, y1] = a.box;
+      Object.assign(a.probe.style, { left: x0 * sw + "px", top: y0 * ih - ty + "px", width: (x1 - x0) * sw + "px", height: (y1 - y0) * ih + "px" });
+    }
     a.phone.style.rotate = "3.5deg"; // 固定的傾斜；不晃動，螢幕裡的字才不會閃
   }
 
@@ -619,6 +633,7 @@
       else if (a.kind === "card") applyCard(a, lt);
       else if (a.kind === "tag") applyTag(a, lt);
       else if (a.kind === "count") applyCount(a, lt);
+      else if (a.kind === "handoff") applyHandoff(a, lt, s.handoffRect);
       else if (a.kind === "rule") a.n.style.scale = `${ease(clamp((lt - a.at) / a.dur))} 1`;
       else if (a.kind === "ring") {
         const k = ease(clamp((lt - a.at) / a.dur));
@@ -656,6 +671,60 @@
     }
   }
 
+  // 換鏡頭交棒：上一幕最後一格、要接的那個框在畫面上的中心和高度（畫面座標，跟 D.width × D.height 同一個單位）。
+  // 先把上一幕畫在最後一格量完再收起來；截圖還沒載入時量不準，不記下來，下次再量
+  function handoffRect(i) {
+    const s = scenes[i];
+    if (s.handoffRect !== undefined) return s.handoffRect;
+    const p = scenes[i - 1];
+    const a = p?.anims.find((x) => x.kind === "phone" && x.probe);
+    if (!a) return (s.handoffRect = null);
+    draw(p, p.dur - 0.001, p.start + p.dur);
+    const rect = onStage(a.probe.getBoundingClientRect());
+    // 手機是斜的，外接框比字高：高度把轉角拿掉再量（下次畫這一幕時轉角會設回來）
+    a.phone.style.rotate = "0deg";
+    rect.h = onStage(a.probe.getBoundingClientRect()).h;
+    reset(p);
+    p.node.classList.remove("on");
+    if (!(rect.h > 0)) return null;
+    if (a.img.naturalWidth) s.handoffRect = rect;
+    return rect;
+  }
+
+  // 量到的框換成畫面座標的中心與高度（預覽時畫面會縮放）
+  function onStage(r) {
+    const sr = stage.getBoundingClientRect(), k = D.width / (sr.width || D.width);
+    return { cx: (r.left + r.width / 2 - sr.left) * k, cy: (r.top + r.height / 2 - sr.top) * k, h: r.height * k };
+  }
+
+  // 畫面上的一段位移換成這一幕自己的方向：紙卡風格的幕是歪的（CSS 的 transform: rotate）
+  function toScene(node, x, y) {
+    const m = new DOMMatrix(getComputedStyle(node).transform).inverse();
+    return { x: m.a * x + m.c * y, y: m.b * x + m.d * y };
+  }
+  // 畫面座標的一點換成這一幕自己的比例（transform-origin、clip-path 用）：有的風格幕會內縮，不能直接除以畫面寬高
+  function inScene(node, p) {
+    const c = onStage(node.getBoundingClientRect()), d = toScene(node, p.cx - c.cx, p.cy - c.cy);
+    return { x: 0.5 + d.x / node.offsetWidth, y: 0.5 + d.y / node.offsetHeight };
+  }
+
+  // stat 的數字從上一幕手機上那個數字的框放大、移到自己的位置（0.6 秒），框量不到時直接停在原位
+  const HANDOFF = 0.6;
+  function applyHandoff(a, lt, from) {
+    a.n.style.transform = "";
+    a.n.style.opacity = "1";
+    if (!from || lt >= HANDOFF) return;
+    // 量字的範圍，不是元素的框（行高不同）：截圖那邊記的也是字的範圍，兩邊才會一樣大
+    const text = document.createRange();
+    text.selectNodeContents(a.n);
+    const to = onStage(text.getBoundingClientRect()), el = onStage(a.n.getBoundingClientRect());
+    if (!to.h) return;
+    const e = easeInOut(clamp(lt / HANDOFF)), size = lerp(from.h / to.h, 1, e);
+    // 縮放以元素中心為準，字的中心跟元素中心差一點也要補回來
+    const move = toScene(a.n.closest(".scene"), (1 - e) * (from.cx - to.cx) + (1 - size) * (to.cx - el.cx), (1 - e) * (from.cy - to.cy) + (1 - size) * (to.cy - el.cy));
+    a.n.style.transform = `translate(${move.x}px, ${move.y}px) scale(${size})`;
+  }
+
   function reset(s) {
     Object.assign(s.node.style, { opacity: "", translate: "", transform: "", transformOrigin: "", filter: "", clipPath: "", zIndex: "" });
     s.node.style.setProperty("--flash", "0");
@@ -670,6 +739,7 @@
     const s = scenes[i];
     const lt = t - s.start;
     const k = s.trDur ? clamp(lt / s.trDur) : 1;
+    const hand = s.handoff ? handoffRect(i) : null;
     draw(s, lt - s.delay, t);
 
     // 轉場前半段：需要前一幕的轉場（wipe、push、blur）把前一幕停在最後一格一起畫。
@@ -680,12 +750,15 @@
       if (s.tr === "zoom") {
         // 往鏡頭衝：前一幕朝手機的位置越放越快，衝滿畫面後切到新一幕（再閃白）。
         p.node.style.zIndex = 2;
-        p.node.style.transformOrigin = D.portrait ? "50% 62%" : "74% 50%";
+        // 交棒時往上一幕 to 那段字衝進去
+        const center = hand && inScene(p.node, hand);
+        p.node.style.transformOrigin = center ? `${center.x * 100}% ${center.y * 100}%` : D.portrait ? "50% 62%" : "74% 50%";
         p.node.style.transform = `scale(${1 + 1.4 * k * k})`;
       } else if (s.tr === "iris") {
         // 圓形展開：新的一幕從 from 這一點長出一個圓，越長越快，蓋滿畫面。
         s.node.style.zIndex = 2;
-        s.node.style.clipPath = `circle(${k * k * 150}% at ${s.from.x * 100}% ${s.from.y * 100}%)`;
+        const from = hand ? inScene(s.node, hand) : s.from; // 交棒時從上一幕要接的那個框展開
+        s.node.style.clipPath = `circle(${k * k * 150}% at ${from.x * 100}% ${from.y * 100}%)`;
       } else if (s.tr === "wipe") {
         // 斜切：新的一幕從左邊斜斜地掃過來，蓋住前一幕。
         s.node.style.zIndex = 2;

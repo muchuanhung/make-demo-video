@@ -142,6 +142,8 @@ export function findAnchor(anchors, text, { below } = {}) {
 }
 
 const round = (x) => Math.round(x * 1000) / 1000;
+// 截圖上的框（x、y、寬、高，CSS 像素）換成佔截圖寬高的比例 [左, 上, 右, 下]
+const ratioBox = ([x, y, w, h], page) => [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map((v) => Math.round(v * 10000) / 10000);
 // 捲動位置往下挪一段（錨點或截圖比例都可以）：沒寫 to 時，intro 捲到哪裡。
 const nudge = (p, d) => (p.a != null ? { a: round(p.a + d) } : { y: round((p.y ?? 0) + d) });
 const lineCount = (text) => String(text ?? "").split("\n").length;
@@ -158,6 +160,24 @@ export function readingUnits(...texts) {
 /** 標題完整出現後要停多久才讀得完（秒）。 */
 export function holdNeeded(units) {
   return Math.round((TIMING.readBase + units / TIMING.readRate) * 100) / 100;
+}
+
+/**
+ * stat 的 value 寫在錨點的哪裡：回傳那個數字在截圖上的框（capture.mjs 記的 nums），沒有寫、或舊的錨點檔沒記位置時回傳 null。
+ * 比的是截圖上真的有的字，不是分鏡表寫的 to。不管千分位、大小寫、數字和單位之間的空白；
+ * 要是完整的數字：「5」不算在「50+」裡，「96」不算在「96.8%」裡。
+ */
+export function numberBox(anchor, value) {
+  const want = parseStat(value);
+  if (!want || !anchor?.nums) return null;
+  const clean = (x) => String(x ?? "").replace(/(\d)[,，](?=\d{3}(?!\d))/g, "$1").toLowerCase();
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const [, pre, num, post] = clean(value).trim().match(/^([^\d]*?)(\d+(?:\.\d+)?)([^\d]*)$/);
+  const loose = (x) => x.trim().split(/\s+/).map(esc).join("\\s*");
+  if (!new RegExp(`(?<![\\d.])${loose(pre)}\\s*(?<![\\d.])${esc(num)}(?!\\d|\\.\\d)\\s*${loose(post)}${/[a-z]$/.test(post) ? "(?![a-z])" : ""}`).test(clean(anchor.text))) return null;
+  // 同一個數字出現兩次時（「50 of 50+」），寫法一樣的優先
+  const same = anchor.nums.filter((n) => clean(n.text).match(/\d+(?:\.\d+)?/)?.[0] === num);
+  return (same.find((n) => clean(n.text) === clean(value).trim()) ?? same[0])?.box ?? null;
 }
 
 function defaultTransition(shot, prevShot, index) {
@@ -205,6 +225,7 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
     beat = defaultBeat; // 先用預設值，繼續檢查其他幕
   }
   const scenes = [];
+  const lookHits = new WeakMap(); // 手機幕的 look → 錨點與截圖大小，下一幕要交棒時用
   const rows = [];
   let start = 0;
   let prevCardTone = null;
@@ -239,7 +260,13 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       return;
     }
     const prevShot = raw[i - 1]?.shot || null;
-    const transition = s.transition || defaultTransition(s.shot, prevShot, i);
+    // 換鏡頭交棒：上一幕手機停在 to，下一幕從那段字在畫面上的位置接下去（播放器量位置）。
+    // stat 的數字就寫在上一幕 to 對到的字裡（「50+ data sources」→ value「50+」）時，那個數字放大成這一幕的數字（iris 從那裡展開）；
+    // 對不上、或錨點檔沒記數字的位置，就照原本的轉場。
+    const prevLook = scenes.at(-1)?.kind === "phone" ? scenes.at(-1).look : null;
+    const prevHit = prevLook && lookHits.get(prevLook);
+    const numAt = s.shot === "stat" && !s.transition && prevHit ? numberBox(prevHit.anchor, s.value) : null;
+    const transition = numAt ? "iris" : s.transition || defaultTransition(s.shot, prevShot, i);
     const fx = s.textFx || def.fx;
     const layout = s.layout || def.layout || "right";
     const anchors = s.image ? anchorsOf(s.image) : null;
@@ -256,11 +283,10 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       const page = pageOf(img);
       if (!hit?.box || !(page?.width > 0) || !(page?.height > 0)) return undefined;
       // 按鈕、連結的 box 是整個元素（含 padding），量字多大要用字本身的 textBox
-      const [x, y, w, h] = hit.textBox || hit.box;
-      const r4 = (v) => Math.round(v * 10000) / 10000;
-      const box = [x / page.width, y / page.height, (x + w) / page.width, (y + h) / page.height].map(r4);
       // 換行的字：畫面檢查用行數換算一行多高
-      return { text, at, box, ...(hit.lines > 1 ? { lines: hit.lines } : {}) };
+      const look = { text, at, box: ratioBox(hit.textBox || hit.box, page), ...(hit.lines > 1 ? { lines: hit.lines } : {}) };
+      lookHits.set(look, { anchor: hit, page });
+      return look;
     };
     const resolve = (text, { img = s.image, list = anchors, below = null, field = "to" } = {}) => {
       if (text == null) return null;
@@ -385,6 +411,10 @@ export function expandShots(board, { anchorsOf = () => null, pageOf = () => null
       if (!out[0].look) delete out[0].look;
     }
 
+    // handoff 是從上一幕截圖的哪個框接（佔截圖寬高的比例，跟 look.box 一樣）：stat 是那個數字；
+    // 作品卡的 zoom 往 to 衝進去、結尾的 iris 從 to 展開（沒寫 irisFrom 時）
+    if (numAt) out[0].handoff = ratioBox(numAt, prevHit.page);
+    else if (prevLook && (transition === "zoom" || (s.shot === "outro" && transition === "iris" && !s.irisFrom))) out[0].handoff = prevLook.box;
     scenes.push(...out);
     // 畫面有沒有對上這句話：手機鏡頭的字在截圖裡找得到，或寫了 to／from 錨點
     let linked = null;
