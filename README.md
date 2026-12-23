@@ -107,4 +107,4 @@ To change the code or add a cut or shot template, start with the [architecture n
 
 ### License
 
-MIT, see [LICENSE](/LICENSE).
+MIT, see [LICENSE](/LICENSE). For using the name and logo, see [TRADEMARK.md](/TRADEMARK.md).
