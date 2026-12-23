@@ -1,0 +1,15 @@
+{
+  "title": "walkthrough",
+  "cut": "walkthrough",
+  "aspect": "16:9",
+  "beat": 0.5,
+  "url": "https://github.com/muchuanhung/make-demo-video",
+  "scenes": [
+    {
+      "shot": "focus",
+      "image": "readme-{lang}.jpg",
+      "mark": "/make-demo-video",
+      "zoom": 1.5
+    }
+  ]
+}

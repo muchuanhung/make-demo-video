@@ -12,7 +12,7 @@ Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF�
 - **Skill**：`/make-demo-video` 讀素材、寫腳本、排分鏡，再用瀏覽器逐格算圖、ffmpeg 合成。
 - **Mod**：對話旁邊的進度面板。在面板上選剪法、看每一幕的縮圖、調整分鏡，確認後按「合成影片」。
 
-![make-demo-video 的 20 秒 showreel：播放鍵攤開成分鏡板，帶過三種剪法、只重畫一幕與 20 秒重算，再收回播放鍵](examples/showreel/demo.gif)
+![make-demo-video 的 25 秒 showreel：logo { ▶ } 的大括號打開，播放鍵攤開成分鏡板，帶過四種剪法、只重畫一幕與約 10 秒重算，再收回 { ▶ }](examples/showreel/demo.gif)
 
 這支 showreel 是用這個 skill 自己的招牌片剪法做的，腳本、逐拍與畫面在 [examples/showreel/](examples/showreel/)，MP4 版是 [demo.mp4](examples/showreel/demo.mp4)。在 VS Code 面板裡操作的流程見 [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif)。
 
@@ -25,7 +25,7 @@ Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF�
 | ③ 分鏡 | 分鏡板上移、刪除、改字、重畫某一幕 | `storyboard.json` |
 | ④ 合成 | 確認後算圖 | `demo.mp4`、`demo.gif`、結果頁 |
 
-影片是分鏡表算出來的，不是錄螢幕：改一句字幕，大約 20 秒重算一次；不滿意某一幕，可以讓 Claude 只重新產生那一幕，或在面板重新選剪法。
+影片是分鏡表算出來的，不是錄螢幕：改一句字幕，約 10 秒就重算好。這是 25 秒左右的影片，在 M4 Pro 的 Mac 上連 GIF 一起算的時間；招牌片有動態模糊，要 40 多秒。不滿意某一幕，可以讓 Claude 只重新產生那一幕，或在面板重新選剪法。
 
 ### 四種剪法
 
