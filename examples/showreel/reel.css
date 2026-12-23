@@ -1,0 +1,14 @@
+html, body { margin: 0; background: #000; }
+#stage { position: relative; overflow: hidden; font-family: "Noto Sans TC", "PingFang TC", sans-serif; }
+.abs { position: absolute; left: 0; top: 0; }
+/* 上下留白：粗體中文字形超出 line-height 1 的框，clip-path 照框切會切到字腳；左右不加，排版照字寬算 */
+.t { position: absolute; left: 0; top: 0; white-space: nowrap; line-height: 1; padding: 0.22em 0; font-weight: 900; letter-spacing: -0.02em; }
+/* 縮圖底色跟背景一樣深，要描邊才看得出一格一格 */
+.tile, .shot { position: absolute; overflow: hidden; background: #161e18; box-shadow: 0 0 0 2px #2f3d33; }
+.tile { border-radius: 10px; }
+.shot { border-radius: 12px; }
+.tile img, .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.panel { position: absolute; width: 280px; height: 250px; border-radius: 20px; background: #161e18; box-shadow: 0 0 0 2px #2f3d33; }
+.panel img { position: absolute; left: 16px; top: 16px; width: 248px; height: 140px; border-radius: 10px; object-fit: cover; background: #0b0f0c; }
+.panel img.mark { object-fit: contain; }
+.panel .name { position: absolute; left: 0; top: 184px; width: 280px; text-align: center; font-weight: 900; line-height: 1; color: #f3f7f3; }

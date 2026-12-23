@@ -1,0 +1,84 @@
+{
+  "title": "make-demo-video：把 repo 變成 demo 影片",
+  "aspect": "16:9",
+  "url": "https://github.com/muchuanhung/make-demo-video",
+  "scenes": [
+    {
+      "id": "hook",
+      "kind": "title",
+      "seconds": 3,
+      "kicker": "make-demo-video",
+      "heading": "把 repo 變成 **demo 影片**",
+      "sub": "MP4＋GIF・直接放進 README",
+      "tone": "accent"
+    },
+    {
+      "id": "readme",
+      "kind": "browser",
+      "seconds": 4,
+      "address": "github.com/muchuanhung/make-demo-video",
+      "image": "readme-{lang}.jpg",
+      "focus": [
+        {
+          "at": 0,
+          "x": 0.5,
+          "y": 0.5,
+          "zoom": 1
+        }
+      ],
+      "caption": "一支 demo，**放在 README 最上面**"
+    },
+    {
+      "id": "prompt",
+      "kind": "terminal",
+      "seconds": 5,
+      "name": "Claude Code",
+      "lines": [
+        "/make-demo-video",
+        {
+          "type": "out",
+          "text": "讀 README，寫腳本，排分鏡⋯⋯"
+        },
+        {
+          "type": "out",
+          "text": "demo.mp4、demo.gif 完成",
+          "highlight": true
+        }
+      ],
+      "caption": "一句話，**從素材到影片**"
+    },
+    {
+      "id": "board",
+      "kind": "file",
+      "seconds": 4,
+      "name": "storyboard.json",
+      "lines": [
+        "{ \"kind\": \"title\",",
+        "  \"seconds\": 3,",
+        {
+          "text": "  \"heading\": \"把 repo 變成 demo 影片\" }",
+          "highlight": true
+        }
+      ],
+      "caption": "分鏡是一個檔案，**改字就能重出**"
+    },
+    {
+      "id": "points",
+      "kind": "points",
+      "seconds": 4,
+      "heading": "做完還能改",
+      "items": [
+        "改一句字幕",
+        "只重畫某一幕",
+        "**換一種剪法**"
+      ]
+    },
+    {
+      "id": "outro",
+      "kind": "outro",
+      "seconds": 3,
+      "heading": "原始碼在這裡",
+      "sub": "掃描 QR code"
+    }
+  ]
+}

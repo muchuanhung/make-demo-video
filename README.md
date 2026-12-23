@@ -12,9 +12,9 @@ A Claude Code skill + mod: turn your material into a demo video (MP4 + GIF) in m
 - **Skill**: `/make-demo-video` reads the material, writes a script, lays out a storyboard, then renders it frame by frame in a browser and joins the frames with ffmpeg.
 - **Mod**: a progress pane next to the chat. Pick a cut, see a thumbnail of every scene, adjust the storyboard, and press 合成影片 (Render) when it looks right.
 
-![A 20-second make-demo-video showreel: a play button unfolds into a storyboard, runs through three cuts, redoing a single scene and the 20-second re-render, then folds back into the play button](examples/showreel/demo.gif)
+![A 25-second make-demo-video showreel: the braces of the { ▶ } logo open, the play button unfolds into a storyboard, runs through four cuts, redoing a single scene and re-rendering in about 10 seconds, then folds back into { ▶ }](examples/showreel/en/demo.gif)
 
-This showreel was made with the skill's own signature cut; its script, beat sheet and source are in [examples/showreel/](examples/showreel/), and the MP4 is [demo.mp4](examples/showreel/demo.mp4). For what a run looks like in the VS Code pane, see [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif).
+This showreel was made with the skill's own signature cut; its script, beat sheet and source are in [examples/showreel/](examples/showreel/) (English version in [en/](examples/showreel/en/)), and the MP4 is [demo.mp4](examples/showreel/en/demo.mp4). For what a run looks like in the VS Code pane, see [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif).
 
 ### How it works
 
@@ -25,7 +25,7 @@ This showreel was made with the skill's own signature cut; its script, beat shee
 | ③ Storyboard | Move, delete, reword or redo single scenes on the board | `storyboard.json` |
 | ④ Render | Render once you confirm | `demo.mp4`, `demo.gif`, result page |
 
-The video is computed from the storyboard, not recorded: change a caption and it re-renders in about 20 seconds; don't like a scene? Have Claude redo just that scene, or pick a different cut in the pane.
+The video is computed from the storyboard, not recorded: change a caption and it re-renders in about 10 seconds. That is for a video of about 25 seconds, MP4 and GIF, on a Mac with an M4 Pro; the signature cut has motion blur and takes a little over 40 seconds. Don't like a scene? Have Claude redo just that scene, or pick a different cut in the pane.
 
 ### Four cuts
 

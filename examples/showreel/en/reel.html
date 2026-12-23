@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  README 的示範片（英文版）：用招牌片剪法（cuts/signature）做 make-demo-video 自己的 showreel。
+  這裡只放字；畫面與動態在 ../reel.js，中英共用。概念與逐拍見 ../beats.md。
+  檢查：node skills/make-demo-video/scripts/signature.mjs beats examples/showreel/en/reel.html
+  算圖：node skills/make-demo-video/scripts/signature.mjs render examples/showreel/en/reel.html --no-open
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>make-demo-video showreel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=block">
+<link rel="stylesheet" href="../reel.css">
+</head>
+<body>
+<div id="stage"></div>
+<svg width="0" height="0" style="position:absolute"><defs id="defs"></defs></svg>
+<script>
+window.COPY = {
+  root: "../", tiles: "../assets/en",
+  concept: "The braces open, the play button unfolds into a storyboard, then folds back into { ▶ }.",
+  name: "make-demo-video",
+  questions: ["Need a README demo?", "Re-record after every release?"],
+  command: "/make-demo-video", answer: ". One prompt, one video.",
+  steps: ["Cut", "Script", "Storyboard", "Render"],
+  cutTitle: "cuts", cuts: { "fast-tour": "Fast tour", signature: "Signature", walkthrough: "Walkthrough", "narrated-slides": "Narrated slides" }, cutSize: 30,
+  redo: ["Don't like a scene?", "Redo just that one."],
+  time: ["Change a line,", "re-render in about", 10, "s"],
+  output: ["MP4 + GIF", "for your README"],
+  tagline: "Turn your material into a demo video.",
+  size: { question: 58, prompt: 38, step: 31, redo: 48, time: 40 },
+};
+</script>
+<script src="../reel.js"></script>
+</body>
+</html>
