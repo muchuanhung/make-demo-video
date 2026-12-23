@@ -105,4 +105,4 @@ cd skills/make-demo-video && npm ci && npm test && node scripts/thumbs.mjs --che
 
 ### 授權
 
-MIT，見 [LICENSE](/LICENSE)。
+MIT，見 [LICENSE](/LICENSE)。名稱與 logo 的使用方式見 [TRADEMARK.md](/TRADEMARK.md)。
