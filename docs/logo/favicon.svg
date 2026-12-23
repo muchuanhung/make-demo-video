@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="make-demo-video">
   <style>
-    .ink { stroke: #0b0f0c } .play { fill: #16a34a; stroke: #16a34a }
-    @media (prefers-color-scheme: dark) { .ink { stroke: #f3f7f3 } .play { fill: #22c55e; stroke: #22c55e } }
+    .ink { stroke: #0b0e14 } .play { fill: #0284c7; stroke: #0284c7 }
+    @media (prefers-color-scheme: dark) { .ink { stroke: #f3f5f8 } .play { fill: #38bdf8; stroke: #38bdf8 } }
   </style>
   <g class="ink" fill="none" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 8h-1c-5 0-7 2.5-7 7v8.5c0 5-1.5 8.5-6.5 8.5 5 0 6.5 3.5 6.5 8.5V49c0 4.5 2 7 7 7h1"/><path transform="matrix(-1 0 0 1 64 0)" d="M19 8h-1c-5 0-7 2.5-7 7v8.5c0 5-1.5 8.5-6.5 8.5 5 0 6.5 3.5 6.5 8.5V49c0 4.5 2 7 7 7h1"/></g>
   <path class="play" stroke-width="7" stroke-linejoin="round" d="M26.5 21.5 41 32 26.5 42.5Z"/>

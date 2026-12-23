@@ -1,8 +1,8 @@
 {
   "id": "showreel",
   "name": "logo 配色",
-  "description": "深底、淺字、logo 的綠色",
-  "colors": { "bg": "#0b0f0c", "surface": "#161e18", "text": "#f3f7f3", "muted": "#93a398", "accent": "#22c55e", "accentText": "#0b0f0c", "border": "#2a362d" },
+  "description": "深底、淺字、logo 的天藍色",
+  "colors": { "bg": "#0b0e14", "surface": "#161b26", "text": "#f3f5f8", "muted": "#939cab", "accent": "#38bdf8", "accentText": "#0b0e14", "border": "#2a3242" },
   "fonts": {
     "display": "\"Noto Sans TC\", \"PingFang TC\", sans-serif",
     "body": "\"Noto Sans TC\", \"PingFang TC\", sans-serif",

@@ -68,8 +68,8 @@ flowchart LR
 | `skills/make-demo-video/player/` | 播放器：分鏡表＋風格 → 任一時間點的畫面 |
 | `skills/make-demo-video/export/` | 匯出資料夾時原樣複製給對方的檔案：算圖腳本、英文說明、授權 |
 | `skills/make-demo-video/scripts/` | 所有 Node 腳本與它們的測試 |
-| `examples/` | 範例分鏡表與 README 的 showreel |
-| `docs/logo/` | logo（#61）：`logo-*` 有名稱、`mark-*` 只有圖形，`light` 用在淺底、`dark` 用在深底；`favicon.svg` 是 32px 以下用的加粗版，深淺色自動切換。名稱是 JetBrains Mono Bold 轉成的外框，字型檔沒有放進來 |
+| `examples/` | 範例分鏡表與 README 的兩支動圖：`showreel/`（招牌片）、`skill-flow/`（面板操作，用 HTML 重建面板，改了 `hooks/register.tsx` 的畫面要跟著改 `flow.html`）。`github-readme.mjs` 把本機的 README 排成 GitHub 上的樣子，給兩支動圖截素材，`webp.mjs` 把成片轉成 README 用的動態 WebP |
+| `docs/logo/` | logo（#61）：`logo-*` 有名稱、`mark-*` 只有圖形，`light` 用在淺底、`dark` 用在深底；`favicon.svg` 是 32px 以下用的加粗版，深淺色自動切換。重點色是天藍，深底 `#38bdf8`、淺底 `#0284c7`。名稱是 JetBrains Mono Bold 轉成的外框，字型檔沒有放進來 |
 
 ## 兩條算圖管線
 
@@ -282,7 +282,7 @@ sequenceDiagram
    - `shots` 只能列 `shots.mjs` 的 `SHOTS` 或 `walkthrough.mjs` 的 `WALK_SHOTS` 裡已有的模板。
 3. 寫 `cut.md` 給 Claude 讀，至少要有「## 腳本」「## 鏡頭順序」「## 拍數」三節；生成式剪法則是「## 腳本」「## 概念」「## 逐拍」「## 檢查與修改」。
 4. 生成式剪法（`"mode": "generate"`）的 `shots` 留空陣列，另外附一份 `kit.html` 骨架。
-5. 做一張 `thumb.png`（320×180）：用 `sample/storyboard.json` 跑 `frames.mjs`，挑最能代表這種剪法的一格。
+5. 做一張 `thumb.png`（320×180）：用 `sample/storyboard.json` 跑 `frames.mjs`，挑最能代表這種剪法的一格。內建四包的縮圖由 `examples/showreel/tiles.mjs` 一起算，配色跟 logo 一樣。
 6. 在 `SKILL.md` 的剪法表加一列，README 的剪法表也一起更新。
 
 面板會自己掃 `cuts/` 底下的資料夾，不用改面板。`cuts.test.mjs` 會檢查上面這些欄位和段落。

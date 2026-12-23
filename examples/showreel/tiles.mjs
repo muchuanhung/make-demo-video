@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 // showreel 裡的縮圖：都是分鏡表實際算出來的圖，配色換成 logo 的（source/style.json）。
 // 素材是 make-demo-video 自己（source/）和兩包剪法的範例。分鏡表只有中文一份，英文版照 source/en.json 換字。
-// 用法：node examples/showreel/tiles.mjs（輸出 assets/zh、assets/en）
+// 四包剪法的縮圖也從這裡出：assets/<語言>/cut-*.jpg 給片子和英文 README 用，中文的另外縮成 cuts/<id>/thumb.png，給面板和中文 README 用。
+// 用法：node examples/showreel/tiles.mjs（輸出 assets/zh、assets/en 與 cuts/*/thumb.png）
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { buildPlayer, launchBrowser, loadStoryboard, loadStyle } from "../../skills/make-demo-video/scripts/lib.mjs";
+import { still } from "../github-readme.mjs";
+const { default: ffmpegPath } = await import("../../skills/make-demo-video/node_modules/ffmpeg-static/index.js");
 
 const HERE = import.meta.dirname, ROOT = path.join(HERE, "../..");
 const CUTS = path.join(ROOT, "skills/make-demo-video/cuts");
@@ -29,6 +34,14 @@ function translate(value, key) {
   if (!EN[value] && key === "narration") return value;
   if (!EN[value]) throw new Error(`source/en.json 少了「${value}」的英文`);
   return EN[value];
+}
+
+/** 圖片縮成指定大小存檔。PNG 只留 64 色：面板能放的縮圖總量有上限（SVG_BUDGET），剪法縮圖小一點，分鏡縮圖才放得下。 */
+async function toImage(buffer, file, size) {
+  const palette = file.endsWith(".png") ? ",split[a][b];[a]palettegen=max_colors=64:reserve_transparent=0[p];[b][p]paletteuse=dither=none" : "";
+  const run = promisify(execFile)(ffmpegPath, ["-y", "-loglevel", "error", "-i", "-", "-vf", `scale=${size}:flags=area${palette}`, "-q:v", "2", "-frames:v", "1", file]);
+  run.child.stdin.end(buffer);
+  await run;
 }
 
 const style = await loadStyle(path.join(HERE, "source/style.json"));
@@ -62,6 +75,11 @@ try {
       }
     }
   }));
+  // 招牌片每次的畫面都不同，用這支片子自己的開場；其他剪法的縮圖要先算好，reel.html 會載入
+  await Promise.all([["zh", "reel.html"], ["en", "en/reel.html"]].map(async ([lang, reel]) =>
+    toImage(await still(browser, path.join(HERE, reel), 1.4), path.join(HERE, "assets", lang, "cut-signature.jpg"), "640:360")));
+  await Promise.all(["fast-tour", "signature", "walkthrough", "narrated-slides"].map(async (cut) =>
+    toImage(await readFile(path.join(HERE, `assets/zh/cut-${cut}.jpg`)), path.join(CUTS, cut, "thumb.png"), "320:180")));
 } finally {
   await browser.close();
 }

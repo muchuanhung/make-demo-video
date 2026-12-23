@@ -5,24 +5,24 @@
   </picture>
 </h1>
 
-[English](/README.md) | 繁體中文
+[English](https://github.com/muchuanhung/make-demo-video#readme) | 繁體中文
 
 Claude Code 的 skill＋mod：幾分鐘把素材做成 demo 影片（MP4＋GIF）。
 
 - **Skill**：`/make-demo-video` 讀素材、寫腳本、排分鏡，再用瀏覽器逐格算圖、ffmpeg 合成。
 - **Mod**：對話旁邊的進度面板。在面板上選剪法、看每一幕的縮圖、調整分鏡，確認後按「合成影片」。
 
-![make-demo-video 的 25 秒 showreel：logo { ▶ } 的大括號打開，播放鍵攤開成分鏡板，帶過四種剪法、只重畫一幕與約 10 秒重算，再收回 { ▶ }](examples/showreel/demo.gif)
-
-這支 showreel 是用這個 skill 自己的招牌片剪法做的，腳本、逐拍與畫面在 [examples/showreel/](examples/showreel/)，MP4 版是 [demo.mp4](examples/showreel/demo.mp4)。在 VS Code 面板裡操作的流程見 [examples/skill-flow/skill-flow.gif](examples/skill-flow/skill-flow.gif)。
+[![make-demo-video 的 25 秒 showreel：logo { ▶ } 的大括號打開，播放鍵攤開成分鏡板，帶過四種剪法、只重畫一幕與約 10 秒重算，再收回 { ▶ }](examples/showreel/demo.webp)](examples/showreel/)
 
 ### 怎麼運作
+
+![在 VS Code 裡用面板做一支 demo 影片：輸入 /make-demo-video，選剪法與秒數，看腳本和每一幕的縮圖，把一幕往上移，按「合成影片」，結果頁打開播放成品](examples/skill-flow/skill-flow.webp)
 
 | 步驟 | 做什麼 | 產出 |
 |---|---|---|
 | ① 剪法 | Claude 讀完文字、文件或網址，推薦剪法並說明理由；在面板選剪法、比例、秒數、幕數，顏色一律從素材取 | `style.json` |
 | ② 腳本 | 照選的剪法寫腳本（一句一幕） | `script.md` |
-| ③ 分鏡 | 分鏡板上移、刪除、改字、重畫某一幕 | `storyboard.json` |
+| ③ 分鏡 | 在分鏡板上看每一幕的縮圖，調順序、秒數，插一句、刪除、改字，或重畫某一幕 | `storyboard.json` |
 | ④ 合成 | 確認後算圖 | `demo.mp4`、`demo.gif`、結果頁 |
 
 影片是分鏡表算出來的，不是錄螢幕：改一句字幕，約 10 秒就重算好。這是 25 秒左右的影片，在 M4 Pro 的 Mac 上連 GIF 一起算的時間；招牌片有動態模糊，要 40 多秒。不滿意某一幕，可以讓 Claude 只重新產生那一幕，或在面板重新選剪法。
@@ -89,15 +89,16 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 - VS Code 的 Claude 聊天面板（Claude Code 2.1.331）：從網址做一支 9:16、9 幕的影片，① 到 ④ 全程用面板操作。
 - `claude -p`：選項、重畫一幕、插入一幕都照預期產出。
-- 素材：weather-board、發發菜單、Kinutabi、Syntax Atlas；16:9 與 9:16 都算過。
-- 沒測過：終端機裡的面板畫面、Linux、Windows。
+- 素材：網站有 weather-board、發發菜單、Kinutabi、Syntax Atlas，桌面 App 截圖有 GoNavi，還有這個 repo 自己；16:9 與 9:16 都算過。
+- 沒測過：終端機裡的面板畫面、Windows；Linux 只在 CI 跑過測試，沒看過成片。
 
 ### 檢查
 
 ```bash
 claude plugin validate .
 claude plugin test .
-node skills/make-demo-video/scripts/thumbs.mjs --check
+node --test tools/*.test.mjs
+cd skills/make-demo-video && npm ci && npm test && node scripts/thumbs.mjs --check
 ```
 
 想改程式、加剪法或鏡頭模板，先看[架構與開發說明](docs/architecture.md)。
