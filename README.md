@@ -72,6 +72,8 @@ Videos render at 720p (1280×720, or 720×1280 vertical) by default. For social 
 
 Contributing a demo to someone else's project? Ask Claude to **export it as a folder**: the player, the text and screenshots, and a small render script, with only two npm dependencies. The maintainers can change the words, swap screenshots and re-render with `npm run render`, without installing this plugin (fast tour and walkthrough only).
 
+Already have a screen recording of your terminal or app? Give Claude the file and ask it to **trim the recording into a GIF**. Typing and clicks play at normal speed, waiting is sped up, idle time is cut, and areas you point out are covered with a solid color. Nothing on screen is redrawn, and the audio and location data in the file are left out.
+
 ### Made with make-demo-video
 
 Made a video with it? Post it in [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell) with a link to your project and the cut you used. Selected ones get listed here.

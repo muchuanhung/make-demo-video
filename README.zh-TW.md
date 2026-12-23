@@ -70,6 +70,8 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 要把 demo 放進別人的專案時，跟 Claude 說**匯出成資料夾**：裡面有播放器、文字和截圖，加上一支小的算圖腳本，只依賴兩個 npm 套件。對方不用裝這個 plugin，就能改字、換截圖，再用 `npm run render` 重出（目前支援快節奏導覽與操作示範）。
 
+已經有終端機或 App 的螢幕錄影？把檔案給 Claude，說**把這段錄影剪成 GIF**：打字和操作照原速，等待加速，閒置剪掉，你指定的區域蓋上純色。畫面上的內容不會重畫，檔案裡的聲音和地點資訊也不會帶出去。
+
 ### 用它做的影片
 
 用它做了影片嗎？歡迎貼到 [Show and tell](https://github.com/muchuanhung/make-demo-video/discussions/categories/show-and-tell)，附上專案連結和用的剪法，精選的會列在這裡。
