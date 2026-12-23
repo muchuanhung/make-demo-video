@@ -24,14 +24,14 @@ const squash = (s) => String(s).replace(/\s+/g, "");
 const COUNTER = /^[\d.,%+\-]+$/; // 數字跳動的中間值（1,382、93.9%）
 
 /** 靜態檢查：每一格只能由 t 決定，不能有 CSS 動畫、計時器、亂數、時鐘。 */
-export function staticProblems(html) {
+export function staticProblems(source) {
   const rules = [
     [/@keyframes|animation\s*:|animation-name|transition\s*:/i, "用了 CSS 動畫或 transition；所有變化都要在 seek(t) 裡算"],
     [/setTimeout|setInterval|requestAnimationFrame/, "用了計時器；所有變化都要在 seek(t) 裡算"],
     [/Math\.random/, "用了 Math.random；要亂數時用骨架裡的 rng(seed)"],
     [/Date\.now|performance\.now|new Date\(/, "讀了時鐘；畫面只能由 t 決定"],
   ];
-  return rules.filter(([re]) => re.test(html)).map(([, msg]) => msg);
+  return rules.filter(([re]) => re.test(source)).map(([, msg]) => msg);
 }
 
 /** SIGNATURE 欄位與關鍵句設定。 */
@@ -216,18 +216,30 @@ function watchBadValues() {
 async function openReelPage(browser, htmlFile, scale = 1) {
   const page = await browser.newPage({ deviceScaleFactor: scale });
   const errors = [];
+  // 頁面載入的本機 JS、CSS（含 import 進來的），beats 要一起做靜態檢查
+  const assets = new Set();
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (req) => { if (req.url().startsWith("file:") && ["script", "stylesheet"].includes(req.resourceType())) assets.add(fileURLToPath(req.url())); });
   await page.addInitScript(watchBadValues);
   await page.goto(pathToFileURL(htmlFile).href);
   await page.waitForFunction(() => window.ready === true, null, { timeout: 60000 }).catch(() => errors.push("window.ready 一直沒有變成 true（字型載入失敗或程式出錯）"));
   const s = await page.evaluate(() => window.SIGNATURE ?? null);
   await page.setViewportSize({ width: s?.width || 720, height: s?.height || 1280 });
-  return { page, s, errors };
+  return { page, s, errors, assets };
 }
 
 async function openReel(htmlFile) {
   const browser = await launchBrowser();
   return { browser, ...(await openReelPage(browser, htmlFile)) };
+}
+
+/** reel.html 載入的本機檔各做一次靜態檢查，提醒前面寫檔名。 */
+async function assetProblems(assets, dir) {
+  const found = await Promise.all(assets.map(async (file) => {
+    const text = await readFile(file, "utf8").catch(() => null);
+    return (text === null ? ["讀不到這個檔"] : staticProblems(text)).map((msg) => `${path.relative(dir, file)}：${msg}`);
+  }));
+  return found.flat();
 }
 
 async function beats(htmlFile, scriptFile) {
@@ -236,9 +248,11 @@ async function beats(htmlFile, scriptFile) {
   const scriptText = existsSync(scriptFile) ? await readFile(scriptFile, "utf8") : "";
   const problems = [...staticProblems(html)];
   if (!scriptText) problems.push(`找不到 ${scriptFile}；招牌片的文案要照腳本`);
-  const { browser, page, s: sig, errors } = await openReel(htmlFile);
+  const { browser, page, s: sig, errors, assets } = await openReel(htmlFile);
   const tmp = await mkdtemp(path.join(os.tmpdir(), "mdv-sig-"));
   try {
+    const loaded = [...assets];
+    problems.push(...(await assetProblems(loaded, dir)));
     problems.push(...errors.map((e) => "頁面出錯：" + e));
     problems.push(...signatureProblems(sig, scriptText));
     if (!sig || errors.length) throw Object.assign(new Error("stop"), { stop: true });
@@ -287,6 +301,8 @@ async function beats(htmlFile, scriptFile) {
         if (!now.includes(squash(line.text))) { problems.push(`關鍵句「${line.text}」在 ${t.toFixed(2)} 秒時畫面上看不到整句（SIGNATURE.lines 的時間要跟畫面對上）`); break; }
       }
     }
+    // seek 途中才載入的檔
+    problems.push(...(await assetProblems([...assets].filter((file) => !loaded.includes(file)), dir)));
     problems.push(...textProblems(seen, scriptText, sig.extra || []));
     problems.push(...cut);
     for (const b of await page.evaluate(() => window.__bad)) {

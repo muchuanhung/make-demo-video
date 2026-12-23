@@ -1,11 +1,13 @@
 // 招牌片檢查的測試：node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { launchBrowser } from "./lib.mjs";
 import { staticProblems, signatureProblems, textProblems, parsePsnr, resultLook, clipCutProblems } from "./signature.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -131,4 +133,56 @@ test("signature.mjs render：--pages 寫錯時在開瀏覽器前結束，結束�
   const r = spawnSync("node", [path.join(here, "signature.mjs"), "render", path.join(here, "沒有這個檔.html"), "--pages", "0"], { encoding: "utf8" });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /--pages 要是 1–16 的整數/);
+});
+
+const hasBrowser = await launchBrowser().then((b) => b.close().then(() => true), () => false);
+const needBrowser = { skip: hasBrowser ? false : "找不到瀏覽器", timeout: 60000 };
+
+/** 把 files 寫進暫存資料夾、跑 beats，回傳印出來的檢查結果。沒寫 SIGNATURE 的不會往下逐拍截圖。 */
+async function beatsOutput(files) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mdv-sig-test-"));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return spawnSync("node", [path.join(here, "signature.mjs"), "beats", path.join(dir, "reel.html")], { encoding: "utf8" }).stdout;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("signature.mjs beats：拆出去的 JS、CSS 也做靜態檢查，提醒寫出是哪個檔", needBrowser, async () => {
+  const out = await beatsOutput({
+    "reel.html": '<link rel="stylesheet" href="css/reel.css?v=1"><script src="動態 1.js"></script><script src="clean.js"></script><script>window.ready = true;</script>',
+    "css/reel.css": '@import "more.css"; .a { transition: opacity .2s }',
+    "css/more.css": ".b { animation: spin 1s }",
+    "動態 1.js": "const a = () => Math.random(), b = () => Date.now();",
+    "clean.js": "const c = 1;",
+  });
+  assert.match(out, /css\/reel\.css：用了 CSS 動畫/);
+  assert.match(out, /css\/more\.css：用了 CSS 動畫/);
+  assert.match(out, /動態 1\.js：用了 Math\.random/);
+  assert.match(out, /動態 1\.js：讀了時鐘/);
+  assert.doesNotMatch(out, /clean\.js/);
+});
+
+test("signature.mjs beats：引用的本機檔不存在時寫出檔名", needBrowser, async () => {
+  const out = await beatsOutput({ "reel.html": '<link rel="stylesheet" href="reel.css"><script>window.ready = true;</script>' });
+  assert.match(out, /reel\.css：讀不到這個檔/);
+});
+
+test("signature.mjs beats：seek 途中才載入的檔也檢查，同一項只報一次", needBrowser, async () => {
+  const out = await beatsOutput({
+    "script.md": "1. 去哪吃好\n",
+    "reel.html": `<div id="stage">去哪吃好</div><script src="early.js"></script><script>
+      window.SIGNATURE = { concept: "測試", width: 720, height: 1280, duration: 2, beat: 0.5, lines: [{ text: "去哪吃好", from: 0, to: 2 }] };
+      window.seek = (t) => { if (t > 0.5 && !window.late) { window.late = document.body.appendChild(Object.assign(document.createElement("script"), { src: "late.js" })); } };
+      window.ready = true;
+    </script>`,
+    "early.js": "const a = () => Math.random();",
+    "late.js": "const b = () => Date.now();",
+  });
+  assert.match(out, /late\.js：讀了時鐘/);
+  assert.equal(out.match(/early\.js/g)?.length, 1);
 });

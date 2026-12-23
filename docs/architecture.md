@@ -169,7 +169,7 @@ flowchart LR
   script[script.md<br/>鎖住的文案] --> beats
   reel[reel.html<br/>window.SIGNATURE＋seek t] --> beats
   subgraph beats[signature.mjs beats]
-    s1[靜態檢查<br/>不准用 CSS animation、計時器]
+    s1[靜態檢查<br/>不准用 CSS animation、計時器<br/>載入的本機 JS、CSS 一起看]
     s2[每拍一張縮圖<br/>beats/beats.json・beats-sheet.png]
     s3[自動檢查<br/>畫面上的字都來自腳本<br/>關鍵句在指定時間看得到整句<br/>每拍都有動作 PSNR ≤ 50<br/>clip-path 沒切到字形<br/>最後一格接回第一格]
   end
