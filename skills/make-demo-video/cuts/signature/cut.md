@@ -53,7 +53,7 @@
 node <skill>/scripts/signature.mjs beats <out>/reel.html
 ```
 
-會檢查：沒有 CSS 動畫與計時器、`SIGNATURE` 齊全、畫面上的字都在 script.md、關鍵句停夠且從 from 到 to 都整句看得到、每拍都有動作、位置或路徑沒有算成 NaN、用 `clip-path` 進場的字沒有被切到（字形超出文字框）、最後一格等於第一格；並在 `<out>/beats/` 存每拍一張縮圖、`<out>/beats-sheet.png` 一張總表。
+會檢查：沒有 CSS 動畫、計時器、`Math.random`、讀時鐘（拆出去的本機 JS、CSS 也會看）、`SIGNATURE` 齊全、畫面上的字都在 script.md、關鍵句停夠且從 from 到 to 都整句看得到、每拍都有動作、位置或路徑沒有算成 NaN、用 `clip-path` 進場的字沒有被切到（字形超出文字框）、最後一格等於第一格；並在 `<out>/beats/` 存每拍一張縮圖、`<out>/beats-sheet.png` 一張總表。
 
 1. 檢查沒過先自己修，過了再**自己看一次 beats-sheet.png**：太擠、重疊、壓到邊、看不清楚的拍子先修。
 2. 給使用者看逐拍縮圖：有面板時面板會自己讀 `beats/beats.json` 畫逐拍分鏡板，使用者在某一拍按 ✎ 會送來「改第 N 拍（t 秒）：…」；沒有面板時在對話裡給 beats-sheet.png（每格左上角有拍號與秒數），問要改哪幾拍。**只改那幾拍的程式**，不動其他拍；改完重跑 `beats`。
