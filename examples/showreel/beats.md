@@ -23,6 +23,7 @@ README 的示範片：用招牌片剪法做 make-demo-video 自己的 showreel�
 
 片子裡的縮圖都是分鏡表實際算出來的，素材就是 make-demo-video 自己，配色用 logo 的（`source/style.json`）。
 
-1. `node examples/showreel/source/readme-shot.mjs`：截 GitHub 上的 README（要網路）。示範片的位置放 reel 的開場畫面，因為截圖時新的 GIF 還沒上線。README 開頭改版時才要重跑。
-2. `node examples/showreel/tiles.mjs`：用 `source/` 的分鏡表和兩包剪法的範例，算出 `assets/zh`、`assets/en`。分鏡表只有中文一份，英文版照 `source/en.json` 換字。
+1. `node examples/showreel/source/readme-shot.mjs`：把本機的 README 排成 GitHub 上的樣子再截圖（要網路）。示範片的位置放 reel 的開場畫面，因為截圖時新的 GIF 還沒算好。README 開頭或 logo 改版時才要重跑。
+2. `node examples/showreel/tiles.mjs`：用 `source/` 的分鏡表和兩包剪法的範例，算出 `assets/zh`、`assets/en`，順便更新面板和 README 用的剪法縮圖 `cuts/*/thumb.png`。分鏡表只有中文一份，英文版照 `source/en.json` 換字。
 3. `node skills/make-demo-video/scripts/signature.mjs beats examples/showreel/reel.html` 檢查，再用 `render` 算圖；英文版換成 `en/reel.html`。
+4. `node examples/webp.mjs examples/showreel/demo.mp4`：轉成 README 用的動態 WebP；英文版換成 `en/demo.mp4`。

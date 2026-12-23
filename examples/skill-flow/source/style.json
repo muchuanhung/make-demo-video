@@ -1,0 +1,15 @@
+{
+  "id": "make-demo-video",
+  "name": "make-demo-video",
+  "description": "取自 logo：天藍、近黑、冷白",
+  "colors": { "bg": "#f3f5f8", "surface": "#ffffff", "text": "#0b0e14", "muted": "#5b6575", "accent": "#38bdf8", "accentText": "#0b0e14", "accentInk": "#0284c7", "border": "#dbe1ea", "invertBg": "#0b0e14" },
+  "fonts": {
+    "display": "system-ui, -apple-system, \"PingFang TC\", \"Noto Sans TC\", sans-serif",
+    "body": "system-ui, -apple-system, \"PingFang TC\", \"Noto Sans TC\", sans-serif",
+    "mono": "Menlo, \"PingFang TC\", monospace"
+  },
+  "radius": 22,
+  "shadow": "0 12px 32px rgb(0 0 0 / 0.10)",
+  "motion": { "enter": "rise", "heading": "blur", "duration": 0.4, "transition": "cut" },
+  "decor": "halo", "mark": "ink", "align": "left", "progress": false, "caption": "plain"
+}

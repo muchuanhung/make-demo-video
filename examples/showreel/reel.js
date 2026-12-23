@@ -2,7 +2,7 @@
 const COPY = window.COPY;
 const W = 1280, H = 720, DURATION = 25;
 const CX = W / 2, CY = H / 2;
-const COL = { bg: "#0b0f0c", ink: "#f3f7f3", accent: "#22c55e" }; // logo 深底版的三個顏色
+const COL = { bg: "#0b0e14", ink: "#f3f5f8", accent: "#38bdf8" }; // logo 深底版的三個顏色
 // 每一段從第幾秒開始
 const AT = { ask: 2, ask2: 3.5, prompt: 5.5, steps: 8, board: 10, cuts: 11.5, redo: 14, time: 17, count: 17.16, wall: 20, end: 22 };
 // 關鍵句：完整出現到開始離開的時間，signature.mjs 會檢查停得夠不夠讀
@@ -93,7 +93,7 @@ function drawActor(a, t) {
 const show = (e, on) => { e.style.display = on ? "" : "none"; };
 
 // ===== 元素 =====
-const DIM = "#243028";
+const DIM = "#242c3b";
 const hex2 = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const mixHex = (a, b, k) => "#" + hex2(a).map((v, i) => Math.round(v + (hex2(b)[i] - v) * clamp(k)).toString(16).padStart(2, "0")).join("");
 const INK70 = mixHex(COL.bg, COL.ink, 0.7);
@@ -189,7 +189,7 @@ T.name1 = text(stage, COPY.name, 46, COL.bg);
 T.q = COPY.questions.map((s) => text(stage, s, S.question, COL.ink));
 T.cmd = text(stage, COPY.command, S.prompt, COL.bg, 700);
 const caret = el(stage, { width: "4px", height: "48px", background: COL.accent });
-T.ans = text(stage, COPY.answer, S.prompt, "#15803d"); // 放在淺色輸入框上，要比重點色深才看得清楚
+T.ans = text(stage, COPY.answer, S.prompt, "#0369a1"); // 放在淺色輸入框上，要比重點色深才看得清楚
 T.steps = COPY.steps.map((s) => text(stage, s, S.step, COL.ink));
 T.arrows = [0, 1, 2].map(() => text(stage, "→", 34, INK70, 700));
 T.count = text(stage, String(CUT_IDS.length), 110, COL.accent);
