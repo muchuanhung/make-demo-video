@@ -69,6 +69,7 @@ flowchart LR
 | `skills/make-demo-video/export/` | 匯出資料夾時原樣複製給對方的檔案：算圖腳本、英文說明、授權 |
 | `skills/make-demo-video/scripts/` | 所有 Node 腳本與它們的測試 |
 | `examples/` | 範例分鏡表與 README 的 showreel |
+| `docs/logo/` | logo（#61）：`logo-*` 有名稱、`mark-*` 只有圖形，`light` 用在淺底、`dark` 用在深底；`favicon.svg` 是 32px 以下用的加粗版，深淺色自動切換。名稱是 JetBrains Mono Bold 轉成的外框，字型檔沒有放進來 |
 
 ## 兩條算圖管線
 

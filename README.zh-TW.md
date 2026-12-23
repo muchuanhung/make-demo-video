@@ -1,4 +1,9 @@
-# make-demo-video
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark.svg">
+    <img src="docs/logo/logo-light.svg" alt="make-demo-video" height="56">
+  </picture>
+</h1>
 
 [English](/README.md) | 繁體中文
 
