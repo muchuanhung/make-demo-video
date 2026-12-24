@@ -2,6 +2,7 @@
 // 口述簡報的旁白：把分鏡表裡每一頁的 narration 合成成音檔，存在分鏡表旁邊的 narration/。
 // 同樣的字、同樣的聲音合成過就不再合成。Gemini、Fish Audio 整份一次合成（有一頁改過就整份重新合成）；本機與 Azure 一句一句合成，改一句只重新合成那一句。
 // 合成完對每一頁做一次語音轉文字，存逐字時間（word-timing/，裝了才做，本機跑、不用錢）；已經合成過的頁只補逐字時間。
+// 分鏡表的 tts 是 recording 時不合成：從使用者的錄音剪出每一頁（保留原音，見 original-voice.mjs）。
 // 供應商與聲音照分鏡表最上層的 tts、voice（面板上選的）；沒寫 tts 時有 GEMINI_API_KEY 用 Gemini，沒有用本機。各家的金鑰看 cuts/narrated-slides/cut.md。
 // 用法：GEMINI_API_KEY=… node narrate.mjs --storyboard <storyboard.json> [--dry-run] [--per-page] [--json]
 //   --dry-run 只印出要合成幾段、多少字、大約多少錢、送到哪一家，不呼叫 API。
@@ -16,7 +17,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
 import { localTtsStatus } from "./local-tts/assets.mjs";
 import { MODEL, installHint as wordTimingHint, wordTimingStatus } from "./word-timing/assets.mjs";
-import { audioId, dryRunReport, dryRunSummary, joinSentences, modeFor, narrationJobs, pronounceProblems, splitDeck, spoken, timingFile, todoFor, voiceProblems } from "./narration.mjs";
+import { audioId, dryRunReport, dryRunSummary, joinSentences, modeFor, narrationJobs, originalJobs, pronounceProblems, splitDeck, spoken, timingFile, todoFor, voiceProblems } from "./narration.mjs";
+import { readRanges, fileId } from "./audio-file.mjs";
+import { ORIGINAL, isOriginal, joinParts, loadRecording, originalVoice, secondsOf } from "./original-voice.mjs";
+import { SAMPLE_RATE } from "./mixdown.mjs";
 import { PROVIDERS, defaultProvider, pickVoice, readWav, resolveVoice, synthesize, toPcm, wav } from "./tts.mjs";
 
 async function main() {
@@ -29,6 +33,7 @@ async function main() {
   const file = path.resolve(args.storyboard);
   const dir = path.dirname(file);
   const board = JSON.parse(await readFile(file, "utf8"));
+  if (isOriginal(board)) return cutOriginal(board, dir, args);
   const chosen = resolveVoice(process.env, board);
   // 停下來時面板照 stdout 這行標出用的是哪一家（例如沒有金鑰、本機語音還沒裝），再顯示 stderr 的說明
   const stop = (message) => {
@@ -88,7 +93,14 @@ async function main() {
   } else {
     await synthesizePages(todo, { perPage: mode === "page", synth, save: saved });
   }
-  await addWordTiming(jobs, {
+  await timeWords(jobs);
+  // 面板（hooks/register.tsx）認「旁白合成完成」這幾個字判斷合成好了，改措辭要一起改
+  console.log(`旁白合成完成：${todo.length} 段，花了 ${Math.round((Date.now() - started) / 1000)} 秒。接著跑 check.mjs 看時間，再 render.mjs 算圖。`);
+}
+
+/** 每一頁的音檔補上逐字時間（合成的、從錄音剪的都一樣）。 */
+const timeWords = (jobs) =>
+  addWordTiming(jobs, {
     status: () => wordTimingStatus(process.env),
     // 用到才載入：sherpa-onnx-node 是裝在快取資料夾的原生套件
     recognizer: async () => (await import("./word-timing/recognize.mjs")).loadRecognizer(process.env),
@@ -97,8 +109,35 @@ async function main() {
     writeTiming: (job, timing) => writeFile(timingFile(job.file), JSON.stringify(timing) + "\n"),
     log: (m) => console.log(m),
   });
-  // 面板（hooks/register.tsx）認「旁白合成完成」這幾個字判斷合成好了，改措辭要一起改
-  console.log(`旁白合成完成：${todo.length} 段，花了 ${Math.round((Date.now() - started) / 1000)} 秒。接著跑 check.mjs 看時間，再 render.mjs 算圖。`);
+
+/** 保留原音（分鏡表的 tts 是 recording）：照每一頁的 clips 從使用者的錄音剪出音檔，不合成、不用錢、不送出去。 */
+async function cutOriginal(board, dir, args) {
+  const { recording, problem } = await loadRecording(dir);
+  if (problem) throw new Error(problem);
+  if (args.provider && args.provider !== ORIGINAL) throw new Error("分鏡表已經改成保留原音（tts 是 recording），跟面板估價時不同：沒有動音檔。請使用者在面板上重新看過旁白那一段。");
+  const jobs = originalJobs(board, dir, recording);
+  if (!jobs.length) throw new Error("分鏡表裡沒有要念的旁白（slide- 開頭的幕）。");
+  const todo = jobs.filter((j) => !j.cached);
+  const seconds = Math.round(jobs.reduce((n, j) => n + secondsOf(j.ranges), 0));
+  const report = `旁白：保留原音（你的錄音）\n${todo.length ? `要從錄音剪 ${todo.length} 頁` : `${jobs.length} 頁都剪好了`}，全部約 ${seconds} 秒。在這台電腦上剪，不用錢，錄音不會送出去。`;
+  console.log(args.json ? JSON.stringify({ pending: todo.length, report, provider: ORIGINAL, voice: null }) : report);
+  if (args["dry-run"]) return;
+
+  const started = Date.now();
+  await mkdir(path.join(dir, "narration"), { recursive: true });
+  await writeFile(path.join(dir, "narration", "index.json"), JSON.stringify({ voice: originalVoice(recording) }, null, 2) + "\n");
+  if (todo.length) {
+    const file = path.resolve(dir, recording.file);
+    if (!existsSync(file)) throw new Error(`找不到錄音檔 ${file}：移回原本的位置，或用新的位置重跑 transcribe.mjs --keep-voice`);
+    if ((await fileId(file)) !== recording.audio) throw new Error(`錄音檔 ${path.basename(file)} 跟切句子時的內容不一樣：重跑 transcribe.mjs --keep-voice，再照新的編號改 clips`);
+    const parts = await readRanges(file, SAMPLE_RATE, todo.flatMap((j) => j.ranges));
+    for (const job of todo) {
+      const samples = joinParts(parts.splice(0, job.ranges.length), job.ranges, SAMPLE_RATE, recording.gain);
+      await writeFile(job.file, wav(toPcm(samples), SAMPLE_RATE));
+    }
+  }
+  await timeWords(jobs);
+  console.log(`旁白合成完成：從錄音剪了 ${todo.length} 頁，花了 ${Math.round((Date.now() - started) / 1000)} 秒。接著跑 check.mjs 看時間、字幕跟錄音對不對得上，再 render.mjs 算圖。`);
 }
 
 /**

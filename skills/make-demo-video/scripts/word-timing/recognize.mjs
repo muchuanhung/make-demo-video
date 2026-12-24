@@ -61,7 +61,7 @@ export async function loadRecognizer(env = process.env) {
 const WINDOW = 512; // Silero VAD 一次吃 512 個取樣（16 kHz 時 0.032 秒）
 
 /**
- * 錄音輸入在本機轉文字：回傳 transcribe(samples) → [{ at, end, text }]（秒；samples 是 16 kHz 單聲道的 Float32Array）。
+ * 錄音輸入在本機轉文字：回傳 transcribe(samples) → [{ at, end, text, tokens }]（秒；tokens 是每個字與標點 [{ text, at }]，at 也是在整段錄音裡的秒數；samples 是 16 kHz 單聲道的 Float32Array）。
  * 先用 VAD 照有沒有人在講話切段（一段最長 20 秒，SenseVoice 一次處理約 30 秒內的音檔最準），每段各轉一次。
  * 認出來的是簡體字，整理成旁白時再轉繁體（cuts/narrated-slides/cut.md 的「錄音輸入」）。
  */
@@ -82,8 +82,9 @@ export function loadTranscriber(env = process.env) {
       while (!vad.isEmpty()) {
         const seg = vad.front(false);
         vad.pop();
-        const text = decode(seg.samples).text.trim();
-        if (text) out.push({ at: seg.start / RATE, end: (seg.start + seg.samples.length) / RATE, text });
+        const { text, tokens, timestamps } = decode(seg.samples);
+        const at = seg.start / RATE;
+        if (text.trim()) out.push({ at, end: at + seg.samples.length / RATE, text: text.trim(), tokens: tokens.map((t, i) => ({ text: t, at: at + timestamps[i] })) });
       }
     };
     for (let i = 0; i < samples.length; i += WINDOW) {

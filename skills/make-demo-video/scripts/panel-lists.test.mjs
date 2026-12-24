@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { PROVIDERS } from "./tts.mjs";
 import { DEFAULT_BEAT, SHOTS } from "./shots.mjs";
+import { ORIGINAL } from "./original-voice.mjs";
 
 const repo = new URL("../../../", import.meta.url);
 const panelFile = new URL("hooks/register.tsx", repo);
@@ -105,4 +106,8 @@ test("面板認「跑完了」的那句話，narrate.mjs 與 local-tts.mjs 真�
     assert.ok(m, `面板裡找不到 const ${flag} 認的那句話`);
     assert.ok(said(script).includes(m[1]), `面板等 ${script} 印「${m[1]}」，但 ${script} 沒有這句`);
   }
+});
+
+test("面板的 ORIGINAL（保留原音的 tts）跟 original-voice.mjs 一樣", { skip }, () => {
+  assert.equal(panel.match(/const ORIGINAL = '([^']+)'/)?.[1], ORIGINAL);
 });

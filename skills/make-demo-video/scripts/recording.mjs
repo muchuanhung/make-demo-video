@@ -81,7 +81,7 @@ const clock = (seconds) => {
 };
 
 /** --dry-run 的說明：用哪一種、多長、大約多少錢、錄音送到哪裡。 */
-export function transcribeReport({ provider, model, seconds, file, glossary }) {
+export function transcribeReport({ provider, model, seconds, file, glossary, keep }) {
   const lines = [`錄音：${file}（${duration(seconds)}）`];
   if (provider === "gemini") {
     lines.push(
@@ -91,6 +91,7 @@ export function transcribeReport({ provider, model, seconds, file, glossary }) {
   } else {
     lines.push("轉文字：本機（SenseVoice），不用錢、錄音不會送出去；認出來的是簡體字，整理成旁白時轉成繁體。");
   }
+  if (keep) lines.push("保留原音：把錄音切成一句一句，影片直接用這段錄音的聲音，不合成。");
   lines.push(glossary.length ? `詞彙表：${glossary.join("、")}` : "詞彙表：沒有（錄音裡有人名、產品名時，用 --glossary 給，轉得比較準）");
   return lines.join("\n");
 }
@@ -99,9 +100,9 @@ export function transcribeReport({ provider, model, seconds, file, glossary }) {
 // 輸出太長（MAX_TOKENS）切短有用；被擋下（SAFETY、RECITATION）時切短通常沒用，改在本機轉
 export const cutNote = (cut) => `（Gemini 轉到這裡就停了：${cut}，後面的錄音沒有轉到；${cut === "MAX_TOKENS" ? "把錄音切短再轉，或改用 --provider local" : "改用 --provider local 在本機轉"}）`;
 
-/** 寫進 transcript.md 的內容：本機轉的每段前面標時間，Gemini 轉的照它分段；轉到一半停下時最後標出來。 */
+/** 寫進 transcript.md 的內容：本機轉的每段前面標時間（保留原音時再加編號），Gemini 轉的照它分段；轉到一半停下時最後標出來。 */
 export function transcriptMarkdown({ file, seconds, provider, model, glossary, text, segments, cut }) {
-  const body = segments ? segments.map((s) => `[${clock(s.at)}] ${s.text}`).join("\n\n") : cut ? `${text}\n\n${cutNote(cut)}` : text;
+  const body = segments ? segments.map((s) => `[${s.n ? `${s.n}｜` : ""}${clock(s.at)}] ${s.text}`).join("\n\n") : cut ? `${text}\n\n${cutNote(cut)}` : text;
   return [
     "# 逐字稿",
     "",
