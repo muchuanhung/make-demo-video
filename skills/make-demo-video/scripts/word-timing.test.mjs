@@ -1,6 +1,8 @@
 // 逐字時間的測試：語音轉文字認出來的字與時間 → 旁白每個字的時間 → 字幕、條列的時間。不跑模型。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { PAD, planSlide } from "./narration.mjs";
 import { LEAD, charTimes, parseVariants, variantsFor } from "./word-timing/align.mjs";
@@ -126,7 +128,7 @@ test("安裝：模型那一包照 sha256 驗證、解開只留模型與字表，
     assert.deepEqual(untarCalls[0], [`${folder}/model.int8.onnx`, `${folder}/tokens.txt`]);
     assert.deepEqual((await readdir(dir)).sort(), ["STCharacters.txt", "model.int8.onnx", "model.txt", "runtime", "silero_vad.onnx", "tokens.txt"], "下載的那一包與解開的暫存資料夾都刪掉");
     assert.equal(npmCalls[0][0].at(-1), `${RUNTIME.name}@${RUNTIME.version}`);
-    assert.equal(npmCalls[0][1], `${dir}/runtime`);
+    assert.equal(npmCalls[0][1], path.join(dir, "runtime"));
     // 都裝好了：不再下載
     await installWordTiming({ env, fetch: async () => assert.fail("都裝好了，不該下載"), untar, npm: async () => assert.fail("不該再裝") });
     // 升版：.installed 寫的是舊版本就重裝；模型標記不是現在的 MODEL 就重新下載
@@ -196,7 +198,7 @@ test("narrate 的逐字時間：還沒裝時不擋，印出怎麼裝；都做過
   const { addWordTiming } = await import("./narrate.mjs");
   const { audioId } = await import("./narration.mjs");
   const { MODEL } = await import("./word-timing/assets.mjs");
-  const here = new URL(import.meta.url).pathname;
+  const here = fileURLToPath(import.meta.url);
   const body = Buffer.from("音檔");
   const logs = [];
   const opts = {

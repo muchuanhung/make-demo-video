@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
-import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit, layoutSizeProblem } from "./lib.mjs";
+import { parseArgs, launchBrowser, openFile, outputSize, sizeArgOrExit, layoutSizeProblem, relativePath } from "./lib.mjs";
 import { readingUnits, holdNeeded } from "./shots.mjs";
 import { resultPage, loadCredit, contrast } from "./result-page.mjs";
 import { shootFrames, printProgress, pageCountOrExit, explainPipeError, ffmpegError } from "./parallel.mjs";
@@ -237,7 +237,7 @@ async function openReel(htmlFile) {
 async function assetProblems(assets, dir) {
   const found = await Promise.all(assets.map(async (file) => {
     const text = await readFile(file, "utf8").catch(() => null);
-    return (text === null ? ["讀不到這個檔"] : staticProblems(text)).map((msg) => `${path.relative(dir, file)}：${msg}`);
+    return (text === null ? ["讀不到這個檔"] : staticProblems(text)).map((msg) => `${relativePath(dir, file)}：${msg}`);
   }));
   return found.flat();
 }

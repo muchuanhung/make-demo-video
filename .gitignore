@@ -8,6 +8,7 @@ examples/*/reel/*.mp4
 !examples/*/reel/reel.mp4
 examples/*/backup/
 docs/demo*/
+smoke-out/
 docs/worklog/
 examples/*/sample_reference.mp4
 examples/muchuan-reference/

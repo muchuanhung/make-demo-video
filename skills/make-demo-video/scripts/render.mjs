@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, stat, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import ffmpegPath from "ffmpeg-static";
 import QRCode from "qrcode";
 import { SKILL_DIR, parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings, openFile, outputSize, sizeArgOrExit } from "./lib.mjs";
@@ -72,7 +73,7 @@ async function main() {
     const workers = await Promise.all(Array.from({ length: Math.max(1, Math.min(pages, frames)) }, async () => {
       const page = await browser.newPage({ viewport: { width: board.width, height: board.height }, deviceScaleFactor: out.scale });
       page.on("pageerror", (err) => { throw new Error("播放器出錯：" + err.message); });
-      await page.goto("file://" + playerFile);
+      await page.goto(pathToFileURL(playerFile).href);
       await page.evaluate(() => window.ready);
       return page;
     }));

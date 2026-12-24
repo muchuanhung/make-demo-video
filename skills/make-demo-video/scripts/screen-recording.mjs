@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import ffmpegPath from "ffmpeg-static";
-import { escapeHtml, launchBrowser, parseArgs } from "./lib.mjs";
+import { escapeHtml, launchBrowser, parseArgs, relativePath } from "./lib.mjs";
 import { gifArgs, gifColorsOrExit, gifSourcePath, removeGifSource } from "./encode.mjs";
 import { ffmpegError } from "./parallel.mjs";
 
@@ -338,7 +338,7 @@ async function plan(video, args) {
   for (let n = 2; taken(output); n++) output = `${name}-${n}`;
   await mkdir(out, { recursive: true });
   await writeFile(file, `{
-  "video": ${JSON.stringify(path.relative(out, path.resolve(video)))},
+  "video": ${JSON.stringify(relativePath(out, path.resolve(video)))},
   "output": ${JSON.stringify(output)},
   "covers": [],
   "segments": [

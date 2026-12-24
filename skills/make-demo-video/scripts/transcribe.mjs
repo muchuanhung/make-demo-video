@@ -11,7 +11,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { decode, fileId } from "./audio-file.mjs";
-import { parseArgs } from "./lib.mjs";
+import { parseArgs, relativePath } from "./lib.mjs";
 import { request } from "./http.mjs";
 import { glossaryProblems } from "./narration.mjs";
 import { gainFor, recordingData, splitClips } from "./original-voice.mjs";
@@ -96,7 +96,7 @@ async function main() {
   await mkdir(args.out, { recursive: true });
   if (keep) {
     // 錄音的位置記相對路徑：整個資料夾一起搬還找得到，也不會把使用者的家目錄寫進去
-    const data = recordingData({ file: path.relative(args.out, args.audio), audio: await fileId(args.audio), seconds, gain: result.gain, clips: result.segments });
+    const data = recordingData({ file: relativePath(args.out, args.audio), audio: await fileId(args.audio), seconds, gain: result.gain, clips: result.segments });
     await writeFile(path.join(args.out, "recording.json"), JSON.stringify(data, null, 2) + "\n");
   }
   const target = path.join(args.out, "transcript.md");

@@ -122,6 +122,19 @@ type $Like = EngineInterface
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(n)))
 const nearestSeconds = (n: number) => SECONDS.reduce((best, s) => (Math.abs(s - n) < Math.abs(best - n) ? s : best))
 const join = (dir: string, name: string) => (dir === '' || dir === '.' ? name : `${dir.replace(/\/+$/, '')}/${name}`)
+/** 絕對路徑：/ 開頭，或 Windows 的磁碟機代號（先用 slash 換過）。 */
+const isAbsolute = (path: string) => /^(?:\/|[A-Za-z]:\/)/.test(path)
+/**
+ * Windows 的路徑換成同一種寫法（C:/a/b），後面只要認 / 就好。Write 的 file_path、工作目錄是 C:\a\b，
+ * Git Bash 指令裡是 /c/a/b 或 C:/a/b，不換的話同一個資料夾會當成不同的。macOS、Linux 的路徑不動。
+ */
+function slash(path: string): string {
+  if (!/^[A-Za-z]:/.test(cwd) && !/^[A-Za-z]:[\\/]/.test(path)) return path
+  return path
+    .replace(/\\/g, '/')
+    .replace(/^\/([A-Za-z])(?=\/|$)/, '$1:')
+    .replace(/^[a-z]:/, drive => drive.toUpperCase())
+}
 /** 去掉路徑裡的 .、..、重複的 /。 */
 function normalize(path: string): string {
   const parts: string[] = []
@@ -136,7 +149,10 @@ function normalize(path: string): string {
  * 轉成絕對路徑。base 是 Claude 下指令當時的工作目錄：shell 的 cd 會留到下一個指令（session 的工作目錄跟著變），
  * 輸出資料夾若存成相對路徑，之後讀檔、跑 frames.mjs 會被解析到別的資料夾。
  */
-const resolveIn = (base: string, path: string) => normalize(path.startsWith('/') || !base ? path : join(base, path))
+function resolveIn(base: string, path: string): string {
+  const to = slash(path)
+  return normalize(isAbsolute(to) || !base ? to : join(slash(base), to))
+}
 
 /**
  * 面板工具（show_options、show_concepts）收到的 out：Claude 寫的相對路徑是相對於專案根目錄，不是 shell 現在的目錄。
@@ -144,7 +160,7 @@ const resolveIn = (base: string, path: string) => normalize(path.startsWith('/')
  * 之後的分鏡板、結果頁都讀不到。先試專案根目錄、再試 shell 目錄，取存在的那個；都不存在就用專案根目錄。
  */
 async function outDir($: $Like, path: string): Promise<string> {
-  if (path.startsWith('/')) return normalize(path)
+  if (isAbsolute(slash(path))) return normalize(slash(path))
   const root = await $.session.root().catch(() => cwd)
   const here = await $.session.cwd().catch(() => root)
   const tries = [...new Set([resolveIn(root, path), resolveIn(here, path)])]
@@ -199,9 +215,9 @@ const SHOTS: Record<string, { label: string; beats?: number; edits?: SlideField[
 /** 口述簡報的旁白頁：shots.mjs 標了 narrated 的鏡頭都是 slide- 開頭（panel-lists.test.mjs 對照） */
 const isNarrated = (shot: string) => shot.startsWith('slide-')
 /** 指令裡用 node 執行 narrate.mjs（cat、grep 讀它的原始碼不算） */
-const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?narrate\.mjs\b/
+const NARRATE_RUN = /(?:^|[\s;&|(])node\s+(?:["'][^"'\n]*[\\/]|\S*[\\/])?narrate\.mjs\b/
 /** 指令裡用 node 跑 local-tts.mjs --install（下載本機語音；只看狀態不算） */
-const INSTALL_RUN = /(?:^|[\s;&|(])node\s+(?:\S*\/)?local-tts\.mjs\b[^;&|]*\s--install\b/
+const INSTALL_RUN = /(?:^|[\s;&|(])node\s+(?:["'][^"'\n]*[\\/]|\S*[\\/])?local-tts\.mjs\b[^;&|]*\s--install\b/
 
 /** 分鏡表沒寫 beat、也查不到剪法預設時一拍幾秒：跟 scripts/shots.mjs 的 DEFAULT_BEAT 一致（panel-lists.test.mjs 會對照）。 */
 const DEFAULT_BEAT = 0.4
@@ -392,7 +408,7 @@ function writesIn(e: unknown): { path: string; content: string }[] {
     const before = x.command.slice(0, m.index)
     const cd = [...before.matchAll(/(?:^|[;&|\n]\s*)cd\s+["']?([^\s"';&|]+)["']?/g)].at(-1)?.[1]
     const raw = m[1] ?? ''
-    const path = raw.startsWith('/') || !cd ? raw : join(cd, raw)
+    const path = isAbsolute(slash(raw)) || !cd ? raw : join(slash(cd), raw)
     found.push({ path, content: m[3] ?? '' })
   }
   return found
@@ -410,7 +426,7 @@ function pathArg(command: string, re: RegExp): string | null {
   if (!m || m.index === undefined) return null
   const raw = m[1] ?? ''
   const cd = [...command.slice(0, m.index).matchAll(/(?:^|[;&|\n]\s*)cd\s+["']?([^\s"';&|]+)["']?/g)].at(-1)?.[1]
-  return raw.startsWith('/') || !cd ? raw : join(cd, raw)
+  return isAbsolute(slash(raw)) || !cd ? raw : join(slash(cd), raw)
 }
 
 /** 檔案所在的資料夾；只有檔名、看不出資料夾時回傳 null（沿用目前的輸出資料夾）。 */
@@ -422,14 +438,14 @@ async function start($: $Like) {
   await $.ui.open({ id: PANE, title: 'make-demo-video' })
 }
 
-const absolute = (path: string) => (path.startsWith('/') || !cwd ? path : join(cwd, path))
+const absolute = (path: string) => (isAbsolute(path) || !cwd ? path : join(slash(cwd), path))
 
 /** 給 frames.mjs／render.mjs 的 --style：內建風格用 id，從素材定義的用輸出資料夾裡的 style.json。 */
 const styleArg = (r: Run) => (r.choice.style === CUSTOM && r.out ? join(r.out, 'style.json') : r.choice.style)
 
 /** render.mjs 指令裡的 --style 換回面板的風格代號。 */
 function styleFromArg(arg: string): string {
-  const base = arg.replace(/^.*\//, '')
+  const base = arg.replace(/^.*[\\/]/, '')
   if (!base.endsWith('.json')) return base
   return base === 'style.json' ? CUSTOM : base.replace(/\.json$/, '')
 }
@@ -1056,9 +1072,11 @@ export const register: Register = on => {
         }
       }
     }
-    const blob = JSON.stringify(e)
     if (!(await read($, run)).out) {
-      const m = blob.match(/([\w.~/-]*\/)?(?:script\.md|storyboard\.json)/)
+      // 工具有 file_path 就直接用；沒有才從指令裡找。Windows 的 C:\a\b 在 JSON 裡是 C:\\a\\b，先換成 / 才抓得到資料夾
+      const file = (e as unknown as { file_path?: unknown }).file_path
+      const text = typeof file === 'string' ? slash(file) : JSON.stringify(e).replace(/\\\\/g, '/')
+      const m = text.match(typeof file === 'string' ? /^(.*\/)?(?:script\.md|storyboard\.json)$/ : /((?:[A-Za-z]:)?[\p{L}\p{M}\p{N}_.~/-]*\/)?(?:script\.md|storyboard\.json)/u)
       if (m) await update($, run, x => ({ ...x, out: resolveIn(base, (m[1] ?? '').replace(/\/+$/, '') || '.') }))
     }
     if (e.tool === 'Bash' && /render\.mjs/.test(command) && !('deny' in ran && ran.deny)) {

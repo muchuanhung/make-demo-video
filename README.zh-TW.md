@@ -89,12 +89,13 @@ claude plugin install make-demo-video@make-demo-video --scope user
 
 ### 實測過
 
-只在 macOS 上實測過，不保證其他平台或之後的 Claude Code 版本。
+包含面板的完整流程只在 macOS 上實測過。Linux 與 Windows 由 CI 在每次改程式時跑腳本測試，並實際算兩支範例影片。不保證之後的 Claude Code 版本。
 
 - VS Code 的 Claude 聊天面板（Claude Code 2.1.331）：從網址做一支 9:16、9 幕的影片，① 到 ④ 全程用面板操作。
 - `claude -p`：選項、重畫一幕、插入一幕都照預期產出。
 - 素材：網站有 weather-board、發發菜單、Kinutabi、Syntax Atlas，桌面 App 截圖有 GoNavi，還有這個 repo 自己；16:9 與 9:16 都算過。
-- 沒測過：終端機裡的面板畫面、Windows；Linux 只在 CI 跑過測試，沒看過成片。
+- Linux 與 Windows（GitHub 的機器，2026-12-24）：MP4、GIF 都做得出來，中文正常。字型跟 macOS 不同，字的形狀和粗細會有一點差別。
+- 沒測過：終端機裡的面板畫面，以及 Windows、Linux 上的面板。
 
 ### 檢查
 

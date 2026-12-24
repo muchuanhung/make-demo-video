@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const TYPES = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
@@ -59,7 +60,7 @@ export async function serveReadme(file, { images = {}, padding = "28px 40px" } =
 /** 某個網頁在第 t 秒的畫面（頁面要有 window.seek）。viewport 要跟那支動圖一樣大。 */
 export async function still(browser, file, t, viewport = { width: 1280, height: 720 }) {
   const page = await browser.newPage({ viewport });
-  await page.goto("file://" + file);
+  await page.goto(pathToFileURL(file).href);
   await page.waitForFunction(() => window.ready && typeof window.seek === "function");
   await page.evaluate(async () => { await window.ready; });
   await page.evaluate((t) => window.seek(t), t);

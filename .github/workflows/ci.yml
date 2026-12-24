@@ -1,6 +1,6 @@
 # 開 PR、合併進 main 時跑測試與檢查（#32）。
 # 只跑不需要金鑰的檢查：PR 會在這裡執行投稿者的程式，所以這個 workflow 不放、也不讀任何金鑰。
-# 金鑰掃描在 secrets.yml（不看改了哪些檔案，只改文件的 PR 也掃）；實際算圖看成片仍要在本機跑，見 docs/architecture.md「測試與檢查」。
+# 金鑰掃描在 secrets.yml（不看改了哪些檔案，只改文件的 PR 也掃）；CI 會實際算兩支範例，但版面好不好看要人看，見 docs/architecture.md「測試與檢查」。
 name: CI
 
 on:
@@ -29,8 +29,12 @@ concurrency:
 
 jobs:
   scripts:
-    name: 腳本測試與風格縮圖
-    runs-on: ubuntu-latest
+    name: 腳本測試與風格縮圖（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
@@ -46,6 +50,7 @@ jobs:
           cache-dependency-path: skills/make-demo-video/package-lock.json
       # PDF 匯入的測試用 runner 內建的 Google Chrome 印 PDF；runner 沒有中文字型，中文會印成缺字、抽不出字
       - name: 安裝中文字型
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # ffmpeg-static 安裝時會下載 ffmpeg
       - name: 安裝套件（npm ci）
@@ -55,9 +60,46 @@ jobs:
       - name: 風格縮圖跟風格檔同步（thumbs.mjs --check）
         run: node scripts/thumbs.mjs --check
 
+  # 照使用者的用法把範例實際算成影片；成片與抽出來的畫面放在 artifact，可以下載來看字型與版面
+  render:
+    name: 實際算圖（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: skills/make-demo-video/package-lock.json
+      - name: 安裝中文字型
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: 安裝套件（npm ci）
+        working-directory: skills/make-demo-video
+        run: npm ci
+      - name: 算兩支範例並檢查成片（smoke-render.mjs）
+        run: node tools/smoke-render.mjs --out smoke-out
+      - uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() }}
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke-out
+          retention-days: 7
+
   tools:
-    name: tools 測試與版本號
-    runs-on: ubuntu-latest
+    name: tools 測試與版本號（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5

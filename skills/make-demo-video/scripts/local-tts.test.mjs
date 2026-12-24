@@ -2,6 +2,7 @@
 // 跟 Python 原版逐字對照的結果記在 PR 描述（英文 28、注音 38、前處理 38 筆都一樣）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import { createG2pw } from "./local-tts/g2pw.mjs";
 import { createG2pEn } from "./local-tts/g2p-en.mjs";
 import { textToIds, SYMBOLS } from "./local-tts/frontend.mjs";
@@ -112,7 +113,7 @@ test("安裝：照 sha256 驗證才存檔，已有的檔案不重下載，最後
   const after = await installLocalTts({ env, fetch: async () => assert.fail("檔案都在，不該下載"), npm });
   assert.equal(after.ready, true);
   assert.deepEqual(calls[0][0].at(-1), `${RUNTIME.name}@${RUNTIME.version}`);
-  assert.equal(calls[0][1], `${dir}/runtime`);
+  assert.equal(calls[0][1], path.join(dir, "runtime"));
 });
 
 test("engine：照句號、問號、驚嘆號切句，沒有字的片段不送", async () => {

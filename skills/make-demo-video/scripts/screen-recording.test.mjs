@@ -185,7 +185,7 @@ async function inDir(fn) {
   const dir = await mkdtemp(path.join(tmpdir(), "mdv-rec-")), tmp = path.join(dir, "tmp");
   await mkdir(tmp);
   try {
-    await fn(dir, (...args) => run("node", [SCRIPT, ...args], { env: { ...process.env, TMPDIR: tmp } }), tmp);
+    await fn(dir, (...args) => run("node", [SCRIPT, ...args], { env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } }), tmp);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

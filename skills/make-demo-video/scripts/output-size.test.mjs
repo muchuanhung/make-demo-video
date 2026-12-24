@@ -31,8 +31,8 @@ async function videoSize(file) {
   return m && `${m[1]}x${m[2]}`;
 }
 
-test("render.mjs：預設 720p；分鏡表寫 size 1080 出 1920×1080；--size 720 蓋過分鏡表", opts, async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "mdv-size-render-"));
+test("render.mjs：預設 720p；分鏡表寫 size 1080 出 1920×1080；--size 720 蓋過分鏡表；資料夾名稱有空白、中文、# 也能算", opts, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "mdv 尺寸 #1 50%-"));
   try {
     const board = path.join(dir, "storyboard.json");
     const scenes = [{ kind: "title", seconds: 0.6, heading: "1080p" }];
