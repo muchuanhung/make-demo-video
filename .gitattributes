@@ -1,0 +1,2 @@
+# 文字檔一律用 LF：Windows 的 git 預設會把換行換成 CRLF，照行比對、照內容算雜湊的地方會對不上。
+* text=auto eol=lf

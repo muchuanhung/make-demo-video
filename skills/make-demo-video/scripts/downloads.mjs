@@ -53,11 +53,14 @@ export async function installRuntime(dir, runtime, npm, log) {
   }
 }
 
-/** 跑一個指令、輸出直接印出來；結束碼不是 0 就丟錯。 */
-export const run = (cmd, args, cwd) =>
+/** 跑一個指令、輸出直接印出來；結束碼不是 0 就丟錯。shell 只給 npm 用：經過 shell 時參數不加引號，路徑有空白會被切開。 */
+export const run = (cmd, args, cwd, { shell = false } = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+    const child = spawn(cmd, args, { cwd, stdio: "inherit", shell });
     child.on("error", reject);
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} 結束碼 ${code}`))));
   });
-export const npm = (args, cwd) => run(process.platform === "win32" ? "npm.cmd" : "npm", args, cwd);
+
+const WIN = process.platform === "win32";
+// Windows 的 npm 是 .cmd，不經過 shell 跑不起來；參數裡沒有路徑（資料夾走 cwd），不怕空白
+export const npm = (args, cwd) => run(WIN ? "npm.cmd" : "npm", args, cwd, { shell: WIN });

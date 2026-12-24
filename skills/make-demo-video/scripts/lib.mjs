@@ -12,6 +12,9 @@ import { APP_SHOTS } from "./app-shot.mjs";
 import { finishApp } from "./app-layout.mjs";
 import { attachNarration, isSlide } from "./narration.mjs";
 
+/** 從資料夾 from 到檔案 to 的相對路徑，一律用 /：寫進檔案的路徑換一台電腦、換系統也讀得到。 */
+export const relativePath = (from, to, p = path) => p.relative(from, to).split(p.sep).join("/");
+
 const round3 = (x) => Math.round(x * 1000) / 1000;
 
 export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -72,7 +72,7 @@ const browser = await launchBrowser();
 try {
   // 結果頁截成一張圖，影片的位置留給 flow.html 疊上會動的
   const result = await browser.newPage({ viewport: { width: 860, height: 616 }, locale: "zh-TW" });
-  await result.goto("file://" + path.join(out, "demo.html"));
+  await result.goto(pathToFileURL(path.join(out, "demo.html")).href);
   await result.waitForFunction(() => document.querySelector("video").readyState >= 1);
   const info = await result.evaluate(() => {
     const v = document.querySelector("video"), { x, y, width, height } = v.getBoundingClientRect();
@@ -88,7 +88,7 @@ try {
   // 分鏡縮圖播到那一幕才載入，所以整段都要看；換畫面時中斷的舊請求不算
   const failed = new Set();
   page.on("requestfailed", (req) => { if (req.failure()?.errorText !== "net::ERR_ABORTED") failed.add(req.url()); });
-  await page.goto("file://" + path.join(here, "flow.html"));
+  await page.goto(pathToFileURL(path.join(here, "flow.html")).href);
   await page.evaluate(() => window.ready);
   await checkCopies(await page.evaluate(() => window.COPIES));
   const duration = await page.evaluate(() => window.DURATION);

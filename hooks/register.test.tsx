@@ -73,6 +73,8 @@ function engine(
   on: On,
   fs: ReturnType<typeof fakeFs>,
   opts: {
+    /** 專案根目錄；沒給時是 /repo */
+    root?: string
     toolStdout?: string | ((command: string) => string)
     framesExit?: number
     framesStderr?: string
@@ -96,10 +98,11 @@ function engine(
     return { text: e.text ?? '' }
   })
   // shell 的 cd 會留到下一個指令：session 的工作目錄跟著變
-  let cwd = '/repo'
+  const root = opts.root ?? '/repo'
+  let cwd = root
   on('session.cwd', () => ({ value: cwd }))
   // 專案根目錄：shell 的 cd 不會動它
-  on('session.root', () => ({ value: '/repo' }))
+  on('session.root', () => ({ value: root }))
   on('tool.call', (_, e) => {
     tools.push({ ...e })
     const command = String((e as { command?: string }).command ?? '')
@@ -152,8 +155,8 @@ const BOARD = {
 }
 const SCRIPT = '1. 台灣天氣，一頁看完\n2. 選縣市\n3. 三個重點\n4. 打開就能用\n'
 
-async function begin($: Engine, surface: 'desktop' | 'terminal' | 'vscode' = 'desktop') {
-  await $.session.start({ cwd: '/repo', surface, isInteractive: true })
+async function begin($: Engine, surface: 'desktop' | 'terminal' | 'vscode' = 'desktop', cwd = '/repo') {
+  await $.session.start({ cwd, surface, isInteractive: true })
   await $.prompt.submit({ text: '/make-demo-video 把這個 repo 做成 demo 影片', wait: false, origin: { kind: 'composer' } })
 }
 
@@ -1191,6 +1194,56 @@ test('Claude 中途 cd 進剪法資料夾讀 cut.md 之後才呼叫 show_concept
   expect((await ui.find({ type: 'Text', text: /6 拍・檢查通過/ }))?.text).toContain('/repo/docs/demo/reel.html')
   expect(await ui.find({ type: 'Button', key: 'beat-0' })).toBeTruthy()
   await ui.unmount()
+})
+
+test('Windows 的路徑：C:\\、C:/、/c/ 三種寫法都認成同一個輸出資料夾', async ($, on) => {
+  const fs = fakeFs(on)
+  const { runs } = engine(on, fs, { root: 'C:\\Users\\me\\repo' })
+  await begin($, 'vscode', 'C:\\Users\\me\\repo')
+  const out = 'C:/Users/me/repo/docs/demo'
+  const board = JSON.stringify(BOARD)
+  fs.put('docs/demo/script.md', SCRIPT)
+  fs.put('docs/demo/storyboard.json', board)
+  // Write 工具給的是反斜線
+  await $.tool.call({ tool: 'Write', file_path: 'C:\\Users\\me\\repo\\docs\\demo\\script.md', content: SCRIPT })
+  await $.tool.call({ tool: 'Write', file_path: 'c:\\Users\\me\\repo\\docs\\demo\\storyboard.json', content: board })
+  const boards = () => runs.filter(argv => argv.some(a => a.endsWith('frames.mjs'))).map(argv => argv[argv.indexOf('--storyboard') + 1])
+  expect(boards()).toEqual([`${out}/storyboard.json`])
+  // Git Bash 指令裡的寫法：同一個資料夾，分鏡表改了就重算到同一個地方
+  for (const command of [
+    `cat > /c/Users/me/repo/docs/demo/storyboard.json <<'EOF'\n${board}\nEOF`,
+    `cd C:/Users/me/repo/docs/demo && cat > storyboard.json <<'EOF'\n${board}\nEOF`,
+  ]) {
+    await $.tool.call({ tool: 'Bash', command })
+    expect(boards().at(-1)).toBe(`${out}/storyboard.json`)
+  }
+  expect(boards().length).toBe(3)
+})
+
+for (const root of ['/Users/小明/my repo', 'C:\\Users\\Ming Li\\小明']) {
+  test(`路徑有中文、空白時，Claude 只用 Edit 改分鏡表也認得輸出資料夾（${root}）`, async ($, on) => {
+    const fs = fakeFs(on)
+    const { runs } = engine(on, fs, { root })
+    await begin($, 'vscode', root)
+    fs.put('docs/demo/storyboard.json', JSON.stringify(BOARD))
+    const sep = root.includes('\\') ? '\\' : '/'
+    await $.tool.call({ tool: 'Edit', file_path: [root, 'docs', 'demo', 'storyboard.json'].join(sep), old_string: 'a', new_string: 'b' })
+    const frames = runs.find(argv => argv.some(a => a.endsWith('frames.mjs')))
+    expect(frames?.[frames.indexOf('--storyboard') + 1]).toBe(`${root.replace(/\\/g, '/')}/docs/demo/storyboard.json`)
+  })
+}
+
+test('Windows 的指令寫法：反斜線、引號裡有空白的 narrate.mjs、local-tts.mjs 也改在前景跑', async ($, on) => {
+  const { tools } = engine(on, fakeFs(on))
+  await begin($)
+  for (const command of [
+    'node "C:\\Users\\Ming Li\\scripts\\narrate.mjs" --storyboard docs/demo/storyboard.json',
+    'node C:\\x\\scripts\\local-tts.mjs --install',
+    "node '/c/Users/Ming Li/scripts/local-tts.mjs' --install",
+  ]) {
+    await $.tool.call({ tool: 'Bash', command, run_in_background: true })
+    expect(tools.at(-1)).toMatchObject({ run_in_background: false, timeout: 600_000 })
+  }
 })
 
 test('show_concepts 少於兩個概念時拒絕，Claude 會看到原因', async ($, on) => {

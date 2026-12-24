@@ -7,6 +7,7 @@
 // 另外各存一份 scene-N.jpg：VS Code 面板沒有 Image，縮圖要包成 base64 塞進面板，面板輸出上限 256KB，PNG 幾張就超過。
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs, loadStyle, loadStoryboard, launchBrowser, buildPlayer, formatWarnings } from "./lib.mjs";
 import { inspectPage, transitionSheet } from "./inspect.mjs";
 
@@ -40,7 +41,7 @@ const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: board.width, height: board.height }, deviceScaleFactor: SCALE });
   page.on("pageerror", (err) => { throw new Error("播放器出錯：" + err.message); });
-  await page.goto("file://" + playerFile);
+  await page.goto(pathToFileURL(playerFile).href);
   await page.evaluate(() => window.ready);
   // 一句一張（鏡頭模板可能把一句展開成兩幕）。取這一句 75% 的時間點：進場已經結束、捲動也走了大半。
   for (const [i, row] of board.rows.entries()) {

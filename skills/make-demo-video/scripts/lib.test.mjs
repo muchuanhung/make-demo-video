@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadStoryboard, cutDefaultBeat, fullPageSlices, openCommand, openFile, outputSize } from "./lib.mjs";
+import { loadStoryboard, cutDefaultBeat, fullPageSlices, openCommand, openFile, outputSize, relativePath } from "./lib.mjs";
 import { EventEmitter } from "node:events";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -282,4 +282,9 @@ test("分鏡表的 size：寫 1080 可以讀出來，寫錯時讀分鏡表就擋
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("relativePath：寫進檔案的相對路徑在 Windows 也用 /", () => {
+  assert.equal(relativePath("/a/out", "/a/my take.mp4", path.posix), "../my take.mp4");
+  assert.equal(relativePath("C:\\a\\out", "C:\\a\\影片\\x.mp4", path.win32), "../影片/x.mp4");
 });

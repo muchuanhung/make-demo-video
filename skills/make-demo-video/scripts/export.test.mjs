@@ -148,27 +148,33 @@ test("用不到的截圖不帶出去，寫錯路徑也不會留下半個資料�
   assert.doesNotMatch(await readFile(path.join(out, "storyboard.json"), "utf8"), /home|gone/);
 }, [{ kind: "title", seconds: 1, heading: "一", image: "../shots/a/home.png" }, { kind: "title", seconds: 1, heading: "二", image: "gone.png" }]));
 
-test("直式的 GIF 寬 360、MP4 標 BT.601；ffmpeg 失敗時報錯，原本的影片還在", { skip: !browserOk && "找不到瀏覽器", timeout: 60000 }, () => withWork(async ({ dir, out, exportTo }) => {
-  const file = path.join(dir, "work/storyboard.json");
-  await writeFile(file, JSON.stringify({ title: "直式", aspect: "9:16", scenes: [{ kind: "title", seconds: 0.5, heading: "開場" }] }));
+/** 匯出一支直式的短片，node_modules 裡的 ffmpeg-static 是連結，可以換成別的。 */
+async function portrait({ dir, out, exportTo }) {
+  await writeFile(path.join(dir, "work/storyboard.json"), JSON.stringify({ title: "直式", aspect: "9:16", scenes: [{ kind: "title", seconds: 0.5, heading: "開場" }] }));
   await exportTo();
-  const modules = path.join(out, "node_modules"), fake = path.join(modules, "ffmpeg-static");
+  const modules = path.join(out, "node_modules");
   await mkdir(modules);
   for (const name of ["playwright-core", "ffmpeg-static"]) await symlink(here(`../node_modules/${name}`), path.join(modules, name));
-  const render = () => run("node", ["render.mjs"], { cwd: out });
-  await render();
-  const info = async (name) => (await run(ffmpegPath, ["-hide_banner", "-i", path.join(out, name)]).catch((err) => err)).stderr;
+  return { modules, render: () => run("node", ["render.mjs"], { cwd: out }) };
+}
+
+test("直式的 GIF 寬 360、MP4 標 BT.601", { skip: !browserOk && "找不到瀏覽器", timeout: 60000 }, () => withWork(async (work) => {
+  await (await portrait(work)).render();
+  const info = async (name) => (await run(ffmpegPath, ["-hide_banner", "-i", path.join(work.out, name)]).catch((err) => err)).stderr;
   assert.match(await info("demo.gif"), /360x640/);
   assert.match(await info("demo.mp4"), /yuv420p\(tv, bt470bg/);
-  const before = await readFile(path.join(out, "demo.gif"));
-  // 換成寫了一半就失敗的 ffmpeg
-  const broken = path.join(dir, "ffmpeg");
+}));
+
+test("ffmpeg 寫了一半就失敗時報錯，原本的影片還在", { skip: process.platform === "win32" ? "假的 ffmpeg 是 shell 腳本，Windows 跑不了" : !browserOk && "找不到瀏覽器", timeout: 60000 }, () => withWork(async (work) => {
+  const { dir, out } = work, { modules, render } = await portrait(work);
+  await writeFile(path.join(out, "demo.gif"), "原本的影片");
+  const broken = path.join(dir, "ffmpeg"), fake = path.join(modules, "ffmpeg-static");
   await rm(fake);
   await mkdir(fake);
   await writeFile(path.join(fake, "index.js"), `module.exports = ${JSON.stringify(broken)};`);
   await writeFile(broken, '#!/bin/sh\nfor last; do :; done\necho broken > "$last"\nexec 0<&-\nsleep 1\nexit 3\n', { mode: 0o755 });
   await assert.rejects(render(), /ffmpeg failed \(exit code 3\)/);
-  assert.deepEqual(await readFile(path.join(out, "demo.gif")), before);
+  assert.equal(await readFile(path.join(out, "demo.gif"), "utf8"), "原本的影片");
   assert.deepEqual((await readdir(out)).filter((f) => f.includes("tmp")), []);
 }));
 

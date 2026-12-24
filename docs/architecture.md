@@ -327,7 +327,7 @@ node tools/check-version.mjs
 
 | workflow | 什麼時候跑 | 跑什麼 |
 |---|---|---|
-| `.github/workflows/ci.yml` | PR（只改文件的跳過）、每次合併進 `main` | 「腳本測試與風格縮圖」：`npm ci`、`npm test`、`thumbs.mjs --check`；「tools 測試與版本號」：`node --test tools/*.test.mjs`、`check-version.mjs`；「面板測試與 plugin 結構」：`claude plugin test .`、`claude plugin validate .` |
+| `.github/workflows/ci.yml` | PR（只改文件的跳過）、每次合併進 `main` | Linux 與 Windows 各跑一次的：「腳本測試與風格縮圖」：`npm ci`、`npm test`、`thumbs.mjs --check`；「實際算圖」：`tools/smoke-render.mjs`；「tools 測試與版本號」：`node --test tools/*.test.mjs`、`check-version.mjs`。只在 Linux 跑的：「面板測試與 plugin 結構」：`claude plugin test .`、`claude plugin validate .` |
 | `.github/workflows/secrets.yml` | 每個 PR、每次合併進 `main`（不看改了哪些檔案） | 「金鑰掃描」：`check-secrets.mjs` |
 | `.github/workflows/release.yml` | 合併進 `main` 的 commit 改了 `plugin.json` 或 `package.json` | 版本號一致時打 tag `v<版本號>` 並建 GitHub Release；tag 已經存在就跳過 |
 
@@ -338,7 +338,7 @@ node tools/check-version.mjs
 
 ### 仍要在本機跑的
 
-測試只驗邏輯，不開瀏覽器算圖，CI 也一樣。改了播放器或鏡頭模板時，請另外用 `examples/weather-board/storyboard.json` 實際算一次，看一下成片：
+CI 會把兩支範例實際算成影片，但只檢查尺寸、長度、聲音和畫面不是空白，好不好看要人看。成片與抽出來的畫面在那次執行的 artifact（`smoke-ubuntu-latest`、`smoke-windows-latest`，留 7 天）。改了播放器或鏡頭模板時，請另外在本機算一次，看一下成片：
 
 ```bash
 node skills/make-demo-video/scripts/render.mjs --storyboard examples/weather-board/storyboard.json --style studio --out /tmp/demo-check --no-open

@@ -91,12 +91,13 @@ Stuck, or the cut didn't fit your material? [Open an issue](https://github.com/m
 
 ### Tested
 
-On macOS only; no promise for other platforms or later Claude Code versions.
+The full flow, pane included, on macOS only. On Linux and Windows, CI renders two sample videos and runs the script tests on every code change. No promise for later Claude Code versions.
 
 - VS Code Claude chat panel (Claude Code 2.1.331): a 9:16, 9-scene video from a URL, steps ① to ④ all driven from the pane.
 - `claude -p`: options, redoing one scene and inserting one scene produced the expected results.
 - Material: websites (weather-board, 發發菜單, Kinutabi, Syntax Atlas), desktop app screenshots (GoNavi), and this repo itself; both 16:9 and 9:16.
-- Not tested: the pane in a terminal, Windows. On Linux only the test suite runs (in CI); nobody has checked a rendered video there.
+- Linux and Windows (GitHub's machines, 2026-12-24): MP4 and GIF came out right, Chinese text included. Fonts differ from macOS, so letter shapes and weight look slightly different.
+- Not tested: the pane in a terminal, and the pane on Windows or Linux.
 
 ### Checks
 

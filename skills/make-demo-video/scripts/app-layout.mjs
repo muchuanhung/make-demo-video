@@ -8,10 +8,10 @@ const CAP = { edge: 60, font: 56, line: 1.15, padX: 26, padY: 14, border: 1 };
 const CLEAR = 16; // 跟要看的字至少隔這麼多
 const CORNERS = ["bottom-left", "top-left", "bottom-right", "top-right"];
 
-// 一行字大概多寬：emoji 1.4 個字寬、ASCII 以外一律 1、大寫和數字 0.72、其他 0.62，寧可估寬一點。app-shot.test.mjs 用瀏覽器對過
+// 一行字大概多寬：emoji 1.4 個字寬、ASCII 以外和 m、W、@ 這類寬的字一律 1.02（Windows 的字型比一個字寬一點點）、大寫和數字 0.72、其他 0.62，寧可估寬一點。app-shot.test.mjs 用瀏覽器對過
 function lineWidth(line) {
   let em = Math.ceil(line.split("**").length / 2 - 0.5) * 0.4; // **重點** 兩側各有 0.2em 內距（mark）
-  for (const ch of line.replace(/\*\*/g, "")) em += /\p{Emoji_Presentation}/u.test(ch) ? 1.4 : /[^\x00-\x7f]|[mwMW@%&]/.test(ch) ? 1 : /[A-Z0-9#+]/.test(ch) ? 0.72 : 0.62;
+  for (const ch of line.replace(/\*\*/g, "")) em += /\p{Emoji_Presentation}/u.test(ch) ? 1.4 : /[^\x00-\x7f]|[mwMW@%&]/.test(ch) ? 1.02 : /[A-Z0-9#+]/.test(ch) ? 0.72 : 0.62;
   return em * CAP.font;
 }
 
