@@ -1463,6 +1463,31 @@ test('口述簡報：旁白還沒合成時 ④ 顯示預估費用與「生成配
   await ui.unmount()
 })
 
+test('口述簡報：保留原音時 ④ 給「切好原音」，不給換供應商與聲音、不給插一句；剪好才能合成影片', async ($, on) => {
+  const fs = fakeFs(on)
+  let cut = false
+  const { submitted } = engine(on, fs, {
+    toolStdout: (command: string) => (/narrate\.mjs/.test(command) ? '旁白合成完成：從錄音剪了 2 頁，花了 1 秒。' : ''),
+    narrate: () => ({ exitCode: 0, stdout: JSON.stringify({ pending: cut ? 0 : 2, report: '旁白：保留原音（你的錄音）', provider: 'recording', voice: null }) }),
+  })
+  await begin($)
+  await writeBoth($, fs, { ...NARR_BOARD, tts: 'recording' }, NARR_SCRIPT)
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.find({ type: 'Text', text: /保留原音（你的錄音）/ })).toBeTruthy()
+  for (const key of ['tts-gemini', 'tts-local', 'voice-Kore', 'insert-0', 'compose']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'down-0' })).toBeTruthy()
+  await ui.press({ key: 'narrate' })
+  expect(submitted.at(-1)).toMatch(/^切好原音：.*2 頁.*narrate\.mjs --storyboard \S+ --provider recording，不用再問$/)
+
+  cut = true
+  await $.tool.call({ tool: 'Bash', command: 'node narrate.mjs --storyboard docs/demo/storyboard.json --provider recording' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'narrate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'compose' })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('口述簡報：沒有 GEMINI_API_KEY 時顯示怎麼申請，不給生成配音、也不能合成影片；其他剪法不估旁白費用', async ($, on) => {
   const fs = fakeFs(on)
   const { runs } = engine(on, fs, { narrate: () => ({ exitCode: 1, stderr: '沒有 GEMINI_API_KEY：到 Google AI Studio（aistudio.google.com）的 API keys 頁申請' }) })

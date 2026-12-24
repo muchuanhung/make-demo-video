@@ -50,7 +50,7 @@ const costOf = (same) => (x, y) => (same(x, y) ? 0 : /^\p{Nd}$/u.test(x) && NUME
 
 /**
  * 編輯距離對齊。英文的詞可以一次對到好幾個單字母（縮寫被拆成字母念）：字母全對算一模一樣，三個字母以上錯一個（CLI 認成 c a i）算半個錯。
- * 回傳每個原文單位對到的認出單位（-1 是沒對到），與一模一樣的有幾個。
+ * 回傳每個原文單位對到的認出單位（-1 是沒對到）、一模一樣的有幾個，與兩邊各有哪些單位對上了（heard、used；數字對國字也算）。
  */
 function alignUnits(a, b, variants) {
   const same = sameAs(variants), cost = costOf(same);
@@ -84,16 +84,18 @@ function alignUnits(a, b, variants) {
   }
   const map = new Array(n).fill(-1);
   let exact = 0;
+  const heard = new Array(n).fill(false), used = new Array(m).fill(false);
   for (let i = n, j = m; i > 0 || j > 0;) {
     const how = i > 0 && j > 0 ? from[i][j] : i > 0 ? 0 : -1;
     if (how > 0) {
       map[i - 1] = j - how;
       if (how > 1 ? spell(i, j) === 0 : same(a[i - 1].u, b[j - 1].u)) exact++;
+      if (how > 1 || cost(a[i - 1].u, b[j - 1].u) < 1) { heard[i - 1] = true; used.fill(true, j - how, j); }
       i--; j -= how;
     } else if (how === 0) i--;
     else j--;
   }
-  return { map, same: exact };
+  return { map, same: exact, heard, used };
 }
 
 /**
@@ -121,6 +123,35 @@ export function charTimes(narration, words) {
   // 時間不能倒退（對齊偶爾把字對到稍早的位置）
   for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i], times[i - 1]);
   return times.map((t) => Math.round(t * 1000) / 1000);
+}
+
+const MIN_RUN = 4; // 連續幾個字對不上才算；一兩個字多半是認錯，不是字幕寫錯
+
+/**
+ * 保留原音時對照字幕（旁白原文）與錄音：extra 是字幕有、錄音裡聽不到的幾段字，missing 是錄音有講、字幕沒寫的。
+ * 只看連續 MIN_RUN 個字以上的，回傳的是拿掉標點的字。
+ */
+export function compareSaid(narration, words) {
+  const a = textUnits(narration), b = asrUnits(words.tokens, words.timestamps);
+  const { heard, used } = alignUnits(a, b, words.variants);
+  // 數字不算對不上：「48」念成「四十八」時多出來的「十」本來就沒有字可以對；夾在一段對不上的字中間時照樣印出來
+  const number = (u) => NUMERAL.test(u) || /^\p{Nd}$/u.test(u);
+  const runs = (units, ok) => {
+    const out = [];
+    let run = [];
+    const close = () => {
+      while (run.length && number(run.at(-1))) run.pop();
+      if (run.filter((u) => !number(u)).length >= MIN_RUN) out.push(run.join(""));
+      run = [];
+    };
+    units.forEach((x, k) => {
+      if (ok[k]) close();
+      else if (run.length || !number(x.u)) run.push(x.u);
+    });
+    close();
+    return out;
+  };
+  return { extra: runs(a, heard), missing: runs(b, used) };
 }
 
 /** OpenCC 的 STCharacters.txt（「简体<Tab>繁體 繁體…」一行一字）讀成 Map：簡體字 → 可能的繁體字接成的字串。 */

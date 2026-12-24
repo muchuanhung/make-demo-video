@@ -157,6 +157,7 @@ flowchart TD
 - **金鑰**：只從環境變數讀（`GEMINI_API_KEY`、`AZURE_SPEECH_KEY`、`FISH_API_KEY`），只放在請求標頭；費用由金鑰的帳號付。
 - **本機語音**（`scripts/local-tts/`）：PrimeTTS v2（MB-iSTFT-VITS，16 kHz）的前處理與推論改寫成 Node，不需要 Python、PyTorch。`reading.mjs` 先把數字、日期、時間、金額寫成念法；`frontend.mjs` 中文用 `g2pw.mjs`（g2pW 的 BERT 模型挑破音字的讀音）轉注音、英文用 `g2p-en.mjs`（CMU 字典，查不到用 g2p_en 的 GRU 推）轉 ARPAbet，再轉成模型的編號；`primetts.mjs` 插空白後送進 ONNX 模型；`engine.mjs` 收到的是 `sentencesOf` 切好的一句，句子裡還有英文句點時再切開分段念（太長的句子模型容易念糊）。改寫時拿 Python 原版的輸出逐字對過（一次性的對照，不在測試裡；之後改念法規則不影響這三個模組）。模型、字表與 onnxruntime-node 都不在 repo、也不在外掛的依賴裡：`assets.mjs` 第一次用時問過使用者才下載到 `~/.cache/make-demo-video/local-tts`，每個檔案照 sha256 驗過才改名；onnxruntime-node 用 npm 裝到同一個資料夾（`--ignore-scripts`），`engine.mjs` 用 `createRequire` 從那裡載入。本機語音一句一句合成（見上面）。各元件的授權與訓練資料的風險見 `THIRD_PARTY_NOTICES`。
 - **錄音輸入**（`transcribe.mjs`、`recording.mjs`）：用 ffmpeg 把錄音轉成 16 kHz 單聲道。有 `GEMINI_API_KEY` 時壓成 Opus（24 kbps）直接放進 `generateContent` 的請求（`gemini-3.8-flash`，提示裡帶詞彙表，要求台灣繁體、英文照原樣、數字寫阿拉伯數字、不摘要），送出與 429、5xx 的重試跟旁白合成共用 `http.mjs`；回應只轉了前半段就停（`finishReason` 不是 `STOP`）時照樣寫出來，終端機與逐字稿最後都標出停下的原因；沒有金鑰或 `--provider local` 時在本機轉：Silero VAD 照有沒有人聲切成一段最長 20 秒，每段用逐字時間的 SenseVoice 轉（開反正規化，有標點、阿拉伯數字；輸出簡體字），VAD 跟逐字時間一起裝。逐字稿寫在 `transcript.md`，Claude 再照 `cut.md` 的「錄音輸入」整理成 `script.md`：轉繁體、照詞彙表改人名與產品名都在這一步，不寫程式做。詞彙表是分鏡表的 `glossary` 加上 `--glossary`（不收 `pronounce` 的原文：多半是一般詞）；`glossary` 格式不對時 `check.mjs` 只提醒，不擋算圖。最長 45 分鐘（請求大小的上限）。
+- **保留原音**（`original-voice.mjs`、`audio-file.mjs`，#31）：旁白直接用使用者的錄音，只換「每一頁的音檔從哪裡來」，字幕、聲波、逐字時間、算圖都沿用合成旁白的路。`transcribe.mjs --keep-voice` 一律在本機轉，把認出來的字與標點（都帶時間）切成一句一句：標點的地方停 0.12 秒以上、沒標點的地方停 0.35 秒以上才下刀，安靜的門檻照這段錄音自己的底噪與說話音量算。結果存成 `recording.json`（錄音的相對路徑與指紋、整段共用的音量倍數、每句的起訖）。分鏡表寫 `"tts": "recording"`，每頁用 `clips` 選句子；`narrate.mjs` 照編號從原檔剪：編號相連、停頓 0.8 秒以內的連著剪，其他的前後各留最多 0.2 秒原本的環境聲、淡入淡出 0.01 秒。音檔名照錄音的指紋與 `clips` 算，只改字幕不用重剪。以句為單位、不剪句子裡的贅字：SenseVoice 只給每個字的開頭，照字切容易切到字尾。`recording` 不放進 `PROVIDERS`，因為它不是合成的供應商，面板另外認（`ORIGINAL`）。`align.mjs` 的 `compareSaid` 對照字幕與剪好的音檔，連續 4 個字以上對不上時 `check.mjs` 提醒，免得字幕寫了錄音裡沒講的話。
 - **用自己的簡報**：`import-deck.mjs` 把 PDF 每頁畫成 PNG（縮放到放進 1920×1080），並取出每頁的字給 Claude 寫旁白。PDF 用 `pdfjs-dist` 在無頭瀏覽器裡畫，`page.route` 從 `node_modules` 供應 pdf.js 與字型對照表，不連外網、不上傳。每頁是 `slide-image`，展開成低階幕 `image`：圖片等比例放滿畫面，比例不同時補底色；頁尾、分頁進度、右上小聲波會蓋到簡報內容，所以不畫。
 - **面板**：分鏡表有旁白頁時，面板算縮圖後接著跑 `narrate.mjs --dry-run --json`，讀 `pending`（還要合成幾段）決定給不給按鈕，`report` 照原樣顯示在 ④；按「生成配音」送訊息給 Claude 合成，旁白都合成好之前不顯示「合成影片」。沒寫 `tts` 時用哪一家看執行時的金鑰，面板與 Claude 的 shell 環境可能不同，所以訊息帶上估價時的 `--provider`，`narrate.mjs` 挑到別家就停下來，不會換一家付費。
 
@@ -268,6 +269,7 @@ sequenceDiagram
 | `narration/<雜湊>.wav`、`narration/<雜湊>.json`（句界、逐字時間）、`narration/index.json` | `narrate.mjs`（口述簡報） | `loadStoryboard`、`render.mjs` |
 | `deck/page-NN.png`、`deck/pages.json` | `import-deck.mjs`（口述簡報用自己的簡報） | 分鏡表的 `image`；Claude 讀 `pages.json` 的字寫旁白 |
 | `transcript.md` | `transcribe.mjs`（口述簡報的錄音輸入） | Claude 整理成 `script.md` |
+| `recording.json` | `transcribe.mjs --keep-voice`（保留原音） | `narrate.mjs`（剪音檔）、`loadStoryboard`（算長度、檢查 `clips`） |
 | `demo.player.html` | `render.mjs` | 瀏覽器預覽，會循環播放 |
 | `demo.mp4`、`demo.gif`、`demo.html` | `render.mjs` / `signature.mjs render` | 使用者 |
 

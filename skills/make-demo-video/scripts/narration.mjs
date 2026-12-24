@@ -8,7 +8,8 @@ import path from "node:path";
 import { SHOTS, timelineNode, parseProgress } from "./shots.mjs";
 import { PROVIDERS, cacheKey, defaultProvider, estimate, readWav, resolveVoice } from "./tts.mjs";
 import { CHARS_PER_SECOND, SKIP, norm } from "./said.mjs";
-import { charTimes } from "./word-timing/align.mjs";
+import { charTimes, compareSaid } from "./word-timing/align.mjs";
+import { ORIGINAL, clipsProblem, isOriginal, loadRecording, originalVoice, rangesOf, secondsOf } from "./original-voice.mjs";
 
 /** 旁白前後的留白（秒）：前面讓標題先進場，後面讓最後一句念完停一下再換頁。 */
 export const PAD = { before: 0.4, after: 0.8 };
@@ -248,28 +249,40 @@ export async function attachNarration(board, dir) {
   if (!slides.length) return out;
   const dict = pronounceProblems(board);
   const index = path.join(dir, "narration", "index.json");
-  const last = existsSync(index) ? JSON.parse(await readFile(index, "utf8")).voice : null;
+  const saved = existsSync(index) ? JSON.parse(await readFile(index, "utf8")).voice : null;
+  // 從保留原音改回合成時，上次的「聲音」是錄音，當成還沒合成過
+  const last = saved?.provider === ORIGINAL ? null : saved;
+  const { recording, problem } = isOriginal(board) ? await loadRecording(dir) : {};
+  if (problem) { out.problems.push(problem); return out; }
   // 沒寫 tts 時照上次合成的那一家檢查聲音名字，還沒合成過才看金鑰
   out.problems.push(...dict.problems, ...voiceProblems(board, last?.provider ?? defaultProvider(process.env)));
   out.warnings.push(...dict.warnings, ...glossaryProblems(board).map((message) => ({ row: null, message })));
   // 分鏡表寫了 tts、voice 而且跟上次合成的不同才照新的找音檔；沒寫 tts 時照上次那一家（預設看有沒有金鑰，算圖時的環境不一定跟合成時一樣）。不看環境變數：FISH_VOICE 這類變數常只帶在 narrate.mjs 的指令前面，算圖時沒有
   const changed = last && ((board.tts && board.tts !== last.provider) || (board.voice && board.voice !== last.voice));
-  const voice = changed ? resolveVoice(process.env, board) : last;
+  const voice = recording ? originalVoice(recording) : changed ? resolveVoice(process.env, board) : last;
   for (const { s, row } of slides) {
     const where = `第 ${row + 1} 幕（${s.shot}）`;
     if (!hasNarration(s)) { out.problems.push(`${where}：少了 narration（這一頁要念的話）`); continue; }
-    const file = voice && path.join(dir, "narration", cacheKey(voice, toSay(board, s.narration)) + ".wav");
+    const wrong = recording && clipsProblem(s.clips, recording);
+    if (wrong) { out.problems.push(`${where}：${wrong}`); continue; }
+    const file = voice && path.join(dir, "narration", cacheKey(voice, recording ? clipsKey(s.clips) : toSay(board, s.narration)) + ".wav");
     const ready = file && pageReady(voice, file);
-    if (!ready) out.missing.push({ row, message: `${where}：旁白還沒合成或改過字，長度先照字數估；算圖前要跑 narrate.mjs（費用照 --dry-run 估的問過使用者再跑）` });
+    if (!ready) out.missing.push({ row, message: recording ? `${where}：還沒從錄音剪好；算圖前要跑 narrate.mjs（不用錢）` : `${where}：旁白還沒合成或改過字，長度先照字數估；算圖前要跑 narrate.mjs（費用照 --dry-run 估的問過使用者再跑）` });
     const wavBuffer = ready ? await readFile(file) : null;
     const audio = wavBuffer ? readWav(wavBuffer) : null;
-    const audioSeconds = audio ? audio.seconds : Math.max(1, spoken(s.narration) / CHARS_PER_SECOND);
+    const audioSeconds = audio ? audio.seconds : recording ? secondsOf(rangesOf(s.clips, recording)) : Math.max(1, spoken(s.narration) / CHARS_PER_SECOND);
     const timing = ready && existsSync(timingFile(file)) ? JSON.parse(await readFile(timingFile(file), "utf8")) : null;
     if (ready && !timing?.sentences && !timing?.words && PROVIDERS[voice.provider]?.bySentence) {
       out.warnings.push({ row, message: `${where}：這一頁的旁白是逐句合成之前合成的，沒有句界，字幕照字數估；想照每句的時間排，刪掉 narration/${path.basename(file)} 重新合成（還沒合成過的句子要再付費，narrate.mjs --dry-run 會先估）` });
     }
+    const words = wordsFor(timing, wavBuffer);
+    if (recording && words) {
+      const { extra, missing } = compareSaid(s.narration, words);
+      for (const t of extra) out.warnings.push({ row, message: `${where}：字幕有「${t}」，錄音裡聽不到；保留原音只能刪句子、改認錯的字，不能加話` });
+      for (const t of missing) out.warnings.push({ row, message: `${where}：錄音講了「${t}」（本機認出來的字），字幕沒寫；補上字幕，或從 clips 拿掉那一句` });
+    }
     const cues = slideCues(s);
-    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds, sentences: timing?.sentences, words: wordsFor(timing, wavBuffer) });
+    const plan = planSlide({ narration: s.narration, items: cues.map((c) => c.text), audioSeconds, sentences: timing?.sentences, words });
     Object.assign(s, { seconds: plan.seconds, subs: plan.subs });
     for (const c of CUE_KEYS) delete s[c]; // 上一次算的時間不留
     cues.forEach((c, i) => {
@@ -429,6 +442,26 @@ export function splitDeck(samples, rate, weights) {
   return pages;
 }
 
+const clipsKey = (clips) => JSON.stringify(clips);
+
+/** 保留原音：每一頁要從錄音剪哪幾段；同樣的 clips 剪過就標成 cached（只改字幕不用重剪）。clips 寫錯時丟錯。 */
+export function originalJobs(board, dir, recording) {
+  const voice = originalVoice(recording);
+  const jobs = new Map();
+  const problems = [];
+  (board.scenes || []).forEach((s, row) => {
+    if (!isSlide(s)) return;
+    const wrong = clipsProblem(s.clips, recording);
+    if (wrong) { problems.push(`第 ${row + 1} 幕（${s.shot}）：${wrong}`); return; }
+    const key = cacheKey(voice, clipsKey(s.clips));
+    if (jobs.has(key)) { jobs.get(key).rows.push(row); return; }
+    const file = path.join(dir, "narration", key + ".wav");
+    jobs.set(key, { rows: [row], key, file, cached: existsSync(file), ranges: rangesOf(s.clips, recording) });
+  });
+  if (problems.length) throw new Error(problems.join("\n"));
+  return [...jobs.values()];
+}
+
 /** 要合成哪些旁白：同一段字只合成一次（rows 是用到它的幾幕），已經有音檔的標成 cached。 */
 export function narrationJobs(board, dir, voice) {
   const jobs = new Map();
@@ -499,8 +532,9 @@ const VOICE_FORMAT = {
 /** 分鏡表最上層的 tts、voice 寫錯時要說的話；沒寫的欄位用預設，不算錯。fallback 是沒寫 tts 時實際用的那一家。 */
 export function voiceProblems(board, fallback) {
   const out = [];
+  if (isOriginal(board)) return out; // 保留原音不合成，voice 用不到
   if (board.tts !== undefined && !Object.hasOwn(PROVIDERS, board.tts)) {
-    out.push("tts 要寫 gemini、azure、fish 或 local（旁白用哪一家合成，local 是在這台電腦上合成）；不寫時有 GEMINI_API_KEY 用 gemini，沒有就用 local");
+    out.push("tts 要寫 gemini、azure、fish 或 local（旁白用哪一家合成，local 是在這台電腦上合成），保留原音寫 recording；不寫時有 GEMINI_API_KEY 用 gemini，沒有就用 local");
     return out;
   }
   if (board.voice === undefined) return out;

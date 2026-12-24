@@ -544,7 +544,7 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
   const chosen = await readText($, board)
     .then(t => JSON.parse(t) as { tts?: unknown; voice?: unknown })
     .catch(() => ({}) as { tts?: unknown; voice?: unknown })
-  const provider = typeof chosen.tts === 'string' && PROVIDERS.some(p => p.id === chosen.tts) ? chosen.tts : 'gemini'
+  const provider = isProvider(chosen.tts) ? chosen.tts : 'gemini'
   const fallback = typeof chosen.voice === 'string' && chosen.voice ? chosen.voice : (PROVIDERS.find(p => p.id === provider)?.voices[0]?.id ?? null)
   const fail = (report: string, stdout = '') => {
     // 挑不到聲音時（沒有金鑰、本機語音還沒裝）narrate.mjs 仍在 stdout 印出用哪一家
@@ -555,7 +555,7 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
         return {}
       }
     })()
-    const used = typeof said.provider === 'string' && PROVIDERS.some(p => p.id === said.provider) ? said.provider : provider
+    const used = isProvider(said.provider) ? said.provider : provider
     const voice = used === provider ? fallback : typeof said.voice === 'string' && said.voice ? said.voice : null
     const mb = said.install?.mb
     const diskMb = said.install?.diskMb
@@ -574,7 +574,7 @@ async function estimateNarration($: $Like, board: string): Promise<Run['narratio
     const v = JSON.parse(res.stdout) as { pending?: unknown; report?: unknown; voice?: unknown; provider?: unknown }
     if (typeof v.pending !== 'number' || typeof v.report !== 'string') throw new Error('narrate.mjs --dry-run --json 的輸出看不懂')
     // 分鏡表沒寫 tts 時，實際用哪一家看金鑰（沒有金鑰用本機），以 narrate.mjs 說的為準
-    const used = typeof v.provider === 'string' && PROVIDERS.some(p => p.id === v.provider) ? v.provider : provider
+    const used = isProvider(v.provider) ? v.provider : provider
     return {
       pending: v.pending,
       report: v.report.trim(),
@@ -611,6 +611,10 @@ const PROVIDERS = [
   { id: 'fish', label: 'Fish Audio', voices: [] as { id: string; label: string }[] },
   { id: 'local', label: '本機', voices: [{ id: 'xinran', label: '心然 女聲' }] },
 ]
+
+/** 分鏡表的 tts 寫這個是保留原音：旁白從使用者的錄音剪，不合成，所以不在 PROVIDERS（跟 scripts/original-voice.mjs 的 ORIGINAL 一致） */
+const ORIGINAL = 'recording'
+const isProvider = (id: unknown): id is string => typeof id === 'string' && (id === ORIGINAL || PROVIDERS.some(p => p.id === id))
 
 /** 換旁白的供應商：寫進分鏡表的 tts，聲音拿掉（回到那一家的預設）；跟換聲音一樣要重新生成配音。 */
 async function editTtsNow($: $Like, tts: string): Promise<boolean | undefined> {
@@ -1403,6 +1407,8 @@ export const register: Register = on => {
     const portrait = c.aspect === '9:16'
     // 一句一幕時卡片顯示腳本句子、插一句會同步寫回 script.md；段數固定的剪法一句會分到好幾段，不算對得上
     const linked = !fixedShots && r.script.length === r.scenes.length
+    // 保留原音：錄音裡沒有的話念不出來，不給插一句
+    const original = r.narration?.provider === ORIGINAL
     const framesAt = r.framesAt ?? 0
     const framePath = (i: number) => join(join(r.out ?? '', 'frames'), `scene-${i + 1}.png`)
     // 縮圖 SVG 的額度：扣掉 ① 剪法卡縮圖（只有選剪法時才畫）
@@ -1479,7 +1485,7 @@ export const register: Register = on => {
                 {i > 0 ? <Button key={`up-${i}`} label="↑" onPress={() => editScenes($, moveUp(i))} /> : null}
                 {i < r.scenes.length - 1 ? <Button key={`down-${i}`} label="↓" onPress={() => editScenes($, moveDown(i))} /> : null}
                 {r.scenes.length > 2 ? <Button key={`del-${i}`} label="✕" onPress={() => editScenes($, remove(i))} /> : null}
-                {fixedShots ? null : (
+                {fixedShots || original ? null : (
                   <Button
                     key={`insert-${i}`}
                     label="＋ 插一句"
@@ -1763,7 +1769,9 @@ export const register: Register = on => {
                   ? '估旁白費用中…'
                   : voicePending === null
                   ? '旁白還不能合成（原因見下方）'
-                  : '先按「生成配音」合成旁白，再合成影片'
+                  : original
+                    ? '先按「切好原音」，再合成影片'
+                    : '先按「生成配音」合成旁白，再合成影片'
                 : '',
         )}
         {narratedBoard && hasBoard && r.narration ? (
@@ -1773,7 +1781,7 @@ export const register: Register = on => {
                 🎙 {line}
               </Text>
             ))}
-            {r.out ? (
+            {r.out && !original ? (
               <Box gap={1}>
                 {PROVIDERS.map(p => (
                   <Button
@@ -1789,7 +1797,7 @@ export const register: Register = on => {
               <Text dimColor wrap="wrap">
                 🎙 Fish Audio 的聲音用環境變數 FISH_VOICE（聲音模型 id，例如自己複製的聲音）
               </Text>
-            ) : r.out ? (
+            ) : r.out && !original ? (
               <Box gap={1}>
                 {(PROVIDERS.find(p => p.id === r.narration?.provider)?.voices ?? []).map(v => (
                   <Button
@@ -1805,11 +1813,13 @@ export const register: Register = on => {
               <Box>
                 <Button
                   key="narrate"
-                  label="🎙 生成配音"
+                  label={original ? '✂ 切好原音' : '🎙 生成配音'}
                   variant="primary"
                   onPress={() =>
                     ask(
-                      `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')} --provider ${r.narration?.provider ?? 'gemini'}，不用再問`,
+                      original
+                        ? `切好原音：從使用者的錄音剪 ${voicePending} 頁旁白，不用錢也不送出去；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')} --provider ${ORIGINAL}，不用再問`
+                        : `生成配音：使用者在面板上看過預估費用，同意合成 ${voicePending} 段旁白；跑 narrate.mjs --storyboard ${join(r.out ?? '', 'storyboard.json')} --provider ${r.narration?.provider ?? 'gemini'}，不用再問`,
                     )
                   }
                 />
