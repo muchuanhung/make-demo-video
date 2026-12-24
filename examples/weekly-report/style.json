@@ -1,0 +1,29 @@
+{
+  "id": "broadcast",
+  "name": "播報藍",
+  "description": "標題頁滿版亮藍、白色大字，內容頁米白底、近黑字、重點字亮藍，字一律靠左。口述簡報（週報、進度報告）沒有品牌色時的預設。",
+  "colors": {
+    "bg": "#f4f2ec",
+    "surface": "#ffffff",
+    "text": "#16181d",
+    "muted": "#6b6d74",
+    "accent": "#3256e8",
+    "accentText": "#ffffff",
+    "accentInk": "#2f52e0",
+    "border": "#e3e0d8",
+    "invertBg": "#1b2b6b"
+  },
+  "fonts": {
+    "display": "\"PingFang TC\", \"Noto Sans TC\", \"Microsoft JhengHei\", system-ui, sans-serif",
+    "body": "\"PingFang TC\", \"Noto Sans TC\", \"Microsoft JhengHei\", system-ui, sans-serif",
+    "mono": "\"SF Mono\", Menlo, Consolas, \"PingFang TC\", monospace"
+  },
+  "radius": 18,
+  "shadow": "0 12px 32px rgb(20 30 70 / 0.10)",
+  "motion": { "enter": "rise", "heading": "blur", "duration": 0.4, "transition": "fade" },
+  "decor": "none",
+  "caption": "plain",
+  "mark": "ink",
+  "align": "left",
+  "progress": false
+}

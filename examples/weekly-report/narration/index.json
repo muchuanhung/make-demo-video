@@ -1,0 +1,8 @@
+{
+  "voice": {
+    "provider": "gemini",
+    "model": "gemini-3.8-flash-tts",
+    "voice": "Kore",
+    "style": "natural and conversational, like giving a weekly progress update to colleagues"
+  }
+}
