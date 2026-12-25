@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import ffmpegPath from "ffmpeg-static";
-import { checkPlan, classify, commonColor, cutGraph, grab, HOLD, outputSeconds, planCuts, probe, WAIT_MAX, WAIT_SPEED } from "./screen-recording.mjs";
+import { checkPlan, checkTimes, classify, commonColor, cutGraph, grab, HOLD, measure, outputSeconds, planCuts, probe, WAIT_MAX, WAIT_SPEED } from "./screen-recording.mjs";
 import { launchBrowser } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -51,6 +51,13 @@ test("閃爍的游標不算動作；中間的閒置看剛剛出現多少內容�
   const length = (s) => Math.round((s.to - s.from) * 10) / 10;
   assert.equal(length(hold(result)), 4);
   assert.equal(length(hold([still])), 1.5);
+});
+
+test("游標閃完後壓縮留下的一個像素不算數，靜止的畫面不會被當成動作", () => {
+  // 真的錄影量到的樣子：每 0.6 秒閃一下，其中幾下後面跟著兩格只變一個像素的殘影
+  const noisy = (seconds) => cursor(seconds).map((s, i) => (i > 30 && i < 60 && i % 6 < 2 ? { cells: [50], echo: [50], ratio: 0.00002 } : s));
+  assert.ok(classify(noisy(10)).every((k) => k === "idle"));
+  assert.deepEqual(whys(plan(typing(3), result, noisy(20))), ["動作", "停留"]);
 });
 
 test("轉圈的同時一直有新的位置在變（移動滑鼠）時，算動作", () => {
@@ -156,6 +163,30 @@ test("先遮再剪：遮住的時間照原本的錄影算", () => {
   assert.match(graph, /trim=5:11,setpts=\(PTS-STARTPTS\)\/6/);
 });
 
+test("有遮東西時，檢查圖多抽遮蓋的起訖前後，和畫面變動的每一刻", () => {
+  const samples = Array.from({ length: 600 }, () => still); // 每秒 30 格，20 秒
+  samples[100] = { cells: [1], ratio: 0.004 }; // 遮住時移動一行
+  samples[106] = { cells: [1], ratio: 0.0005 }; // 打一個字
+  samples[400] = { cells: [1], ratio: 0.004 }; // 離遮住的時間很遠
+  samples[500] = { cells: [1], ratio: 0.06 };
+  const { times, skipped } = checkTimes(20, { samples, covers: [{ from: 2, to: 16 }], segments: [{ from: 0, to: 4, speed: 1 }, { from: 4, to: 100, speed: 6 }] });
+  const frames = times.map((t) => Math.round(t * 30));
+  assert.equal(skipped, 0);
+  for (const n of [100, 500, 56, 58, 182, 184]) assert.ok(frames.includes(n), `${n}：${frames}`); // 16 秒是 6 倍速那段的第 12 秒，剪完在第 6 秒
+  for (const n of [106, 400]) assert.ok(!frames.includes(n), `${n} 不用看`);
+  assert.deepEqual(times, times.toSorted((a, b) => a - b));
+  assert.equal(checkTimes(20).times.length, 16, "沒遮就照原本的 16 格");
+});
+
+test("一直在捲動時檢查圖有上限：頭、中間、最後都抽得到，沒放進去的格數要說出來", () => {
+  const samples = Array.from({ length: 600 }, (_, i) => (i >= 200 && i < 500 ? { cells: [1], ratio: 0.06 } : still));
+  const { times, skipped } = checkTimes(20, { samples });
+  assert.ok(times.length <= 64 && skipped >= 240, `${times.length} ${skipped}`);
+  const inside = times.map((t) => Math.round(t * 30)).filter((n) => n >= 200 && n < 500);
+  assert.ok(inside.includes(499), "捲動停下來的那一格");
+  assert.ok(inside.every((n, i) => !i || n - inside[i - 1] <= 10), "平均抽，中間不留大空隙");
+});
+
 test("遮住用的顏色取最多的那個", () => {
   assert.equal(commonColor(Buffer.from("ffffff1e1f291e1f29000000", "hex")), "#1e1f29");
 });
@@ -191,6 +222,78 @@ async function inDir(fn) {
   }
 }
 const skip = !browserOk && "找不到瀏覽器";
+
+/** 用 draw(i, block) 一格一格畫出 640×400 的無失真錄影；block(x, y, 寬, 高, [r, g, b])。 */
+async function draw(file, fps, count, each) {
+  const W = 640, H = 400, buf = Buffer.alloc(W * H * 3);
+  const child = spawn(ffmpegPath, ["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${W}x${H}`, "-r", String(fps), "-i", "-", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", file], { stdio: ["pipe", "inherit", "inherit"] });
+  const block = (x, y, w, h, rgb) => { for (let r = y; r < y + h; r++) for (let c = x; c < x + w; c++) buf.set(rgb, (r * W + c) * 3); };
+  for (let i = 0; i < count; i++) {
+    buf.fill(30);
+    each(i, block);
+    if (!child.stdin.write(Buffer.from(buf))) await once(child.stdin, "drain");
+  }
+  child.stdin.end();
+  assert.equal((await once(child, "close"))[0], 0);
+}
+const WHITE = [230, 230, 230], RED = [230, 30, 30];
+
+test("真的影片：游標閃完的一點殘影不算動作，一次只變一個像素的小轉圈還是等待", { timeout: 60000 }, () => inDir(async (dir) => {
+  const typed = (i, block) => { for (let k = 0; k <= Math.min(i, 24); k++) block(40 + k * 16, 40, 12, 16, WHITE); };
+  const blinking = path.join(dir, "blink.mkv"), spinning = path.join(dir, "spin.mkv");
+  await Promise.all([
+    draw(blinking, 10, 200, (i, block) => {
+      typed(i, block);
+      const phase = Math.floor(i / 6) % 2;
+      if (i > 24 && phase) block(40, 200, 12, 28, WHITE);
+      // 閃完後連兩格，同一個位置各變一個像素（縮小後）
+      if (i > 60 && i < 120 && i % 6 === 1) block(42, 204, 2, 2, phase ? [90, 90, 90] : WHITE);
+    }),
+    draw(spinning, 10, 150, (i, block) => {
+      typed(i, block);
+      // 五個點輪流亮、輪流暗，每一格只有一個點在變
+      if (i > 24) for (let k = 0; k < 5; k++) if (Math.floor((i + k) / 5) % 2) block(50 + k * 2, 210, 2, 2, WHITE);
+    }),
+  ]);
+  const cuts = async (file) => { const info = await probe(file); return planCuts(await measure(file, info), info.duration); };
+  assert.deepEqual(whys(await cuts(blinking)), ["動作", "停留"]);
+  const wait = (await cuts(spinning)).find((s) => s.why === "等待");
+  assert.ok(wait && wait.to - wait.from > 10, JSON.stringify(await cuts(spinning)));
+}));
+
+test("遮住的內容只露出 0.3 秒，檢查圖也看得到；放不下時提醒，舊的檢查圖會清掉", { skip, timeout: 90000 }, () => inDir(async (dir, cli) => {
+  const render = async (name, count, each, covers) => {
+    const file = path.join(dir, `${name}.json`);
+    if (each) await draw(path.join(dir, `${name}.mkv`), 30, count, each);
+    await writeFile(file, JSON.stringify({ video: `${name}.mkv`, output: name + "-cut", covers, segments: [{ from: 0, to: count / 30 }] }));
+    return (await cli("render", file)).stdout;
+  };
+  const red = async (name) => {
+    const { stdout } = await ff("-i", path.join(dir, `${name}-cut-check.png`), "-vf", "format=rgb24", "-f", "rawvideo", "-");
+    let n = 0;
+    for (let i = 0; i < stdout.length; i += 3) if (stdout[i] - stdout[i + 1] > 100) n++;
+    return n;
+  };
+  const page = (name) => path.join(dir, `${name}-cut-check-2.png`);
+  const [moved] = await Promise.all([
+    // 5.1 秒移到別的位置，5.4 秒消失：只變了畫面的千分之五左右
+    render("move", 360, (i, block) => { if (i < 162) block(...(i < 153 ? [40, 40] : [300, 200]), 60, 12, RED); }, [{ box: [30, 30, 90, 32] }]),
+    // to 早了 0.3 秒；內容很小，變動量看不出來
+    render("early", 360, (i, block) => { if (i < 162) block(40, 40, 24, 6, RED); }, [{ box: [30, 30, 90, 32], to: 5.05 }]),
+    render("safe", 360, (i, block) => { if (i < 162) block(40, 40, 60, 12, RED); }, [{ box: [30, 30, 90, 32], to: 5.5 }]),
+  ]);
+  assert.ok(await red("move") > 20, "移到別的位置");
+  assert.ok(await red("early") > 5, "遮蓋太早結束");
+  assert.equal(await red("safe"), 0, "遮好的看不到");
+  assert.match(moved, /很小的移動可能沒抽到/);
+  assert.doesNotMatch(moved, /放不下/);
+
+  const scroll = (i, block) => { for (let k = 0; k < 6; k++) block(40, (i * 7 + k * 60) % 380, 400, 12, WHITE); };
+  assert.match(await render("scroll", 150, scroll, [{ box: [500, 10, 40, 20] }]), /還有 \d+ 格放不下/);
+  assert.ok(existsSync(page("scroll")), "超過 16 格分成好幾張");
+  await render("scroll", 150, null, []);
+  assert.ok(!existsSync(page("scroll")), "沒遮的只有一張，上次的第二張要清掉");
+}));
 
 test("整條流程：找剪接點、遮住、算出 MP4 與 GIF；不帶出地點與聲音，不蓋掉原有的檔案", { skip, timeout: 90000 }, () => inDir(async (dir, cli) => {
   const video = path.join(dir, "my take.mp4"), out = path.join(dir, "out"), planFile = path.join(out, "cut.json");
