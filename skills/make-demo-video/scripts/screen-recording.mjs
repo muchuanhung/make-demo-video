@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 螢幕錄影 → 剪好的 MP4 與 GIF（#66）：等待加速、閒置剪掉、指定區域蓋上純色。只剪，不改畫面上的內容。
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +21,7 @@ const WIDTH = 320;
 const CELL = 8;
 const GAP = 1.2 * FPS;
 const PIXEL_DIFF = 12; // 灰階差多少才算變了，濾掉壓縮雜訊
+const BLINK = 16; // 一格連同周圍變了幾個像素以上，才可能是游標整塊在閃；高解析度錄影裡的轉圈圖示縮小後只變幾個像素
 
 export const WAIT_SPEED = 6;
 export const WAIT_MAX = 4; // 一段等待加速後最多幾秒，再長就加更快
@@ -29,6 +30,10 @@ const MOVING = 0.01; // 一格變了畫面的多少算大面積在動（捲動�
 const LARGE = 0.05; // 一次變了畫面的多少算「出了一大片結果」
 
 const RENDER_FPS = 30;
+const CHECK_EVEN = 16; // 檢查圖平均抽幾格
+const CHECK_CHANGES = 48; // 有遮東西時，畫面變動的時刻最多再放幾格
+const CHECK_NEAR = 0.002; // 遮住的前後一秒內，變了畫面的多少就要看：一行字移動約千分之四，打一個字不到千分之一
+const CHECK_PAGE = 16; // 一張檢查圖放幾格，再多字會小到看不清楚
 
 const round = (n) => Math.round(n * 100) / 100;
 const most = (samples) => samples.reduce((max, s) => Math.max(max, s.ratio), 0);
@@ -60,27 +65,37 @@ export async function probe(file) {
 }
 
 /**
- * 每一格跟前一格比：變了的格子（cells）與變了畫面的多少（ratio）。
- * @returns {Promise<{ cells: number[], ratio: number }[]>}
+ * 每一格跟前一格比：變了的格子（cells）、其中只是殘影的（echo）與變了畫面的多少（ratio）。
+ * 殘影：游標閃完後兩格內，同一塊又變一個像素，是影片壓縮留下的。
+ * @returns {Promise<{ cells: number[], echo: number[], ratio: number }[]>}
  */
-export async function measure(file, { width, height, duration }) {
+export async function measure(file, { width, height, duration }, fps = FPS) {
   const h = Math.max(CELL, Math.round((WIDTH * height) / width / 2) * 2);
   const size = WIDTH * h, cols = Math.ceil(WIDTH / CELL);
   const samples = [];
+  const blinked = new Map(); // 格子 → 上次整塊在閃是第幾格
   let prev = null, rest = Buffer.alloc(0);
-  await ffmpeg(["-v", "error", "-i", file, "-an", "-vf", `${steady(FPS)},scale=${WIDTH}:${h}:flags=area,format=gray`, "-frames:v", String(Math.max(1, Math.floor(duration * FPS))), "-f", "rawvideo", "-"], {
+  await ffmpeg(["-v", "error", "-i", file, "-an", "-vf", `${steady(fps)},scale=${WIDTH}:${h}:flags=area,format=gray`, "-frames:v", String(Math.max(1, Math.floor(duration * fps))), "-f", "rawvideo", "-"], {
     onData(chunk) {
       rest = rest.length ? Buffer.concat([rest, chunk]) : chunk;
       for (; rest.length >= size; rest = rest.subarray(size)) {
         const now = rest.subarray(0, size);
-        const cells = new Set();
+        const cells = new Map(); // 格子 → 變了幾個像素
         let changed = 0;
         for (let i = 0; prev && i < size; i++) {
           if (Math.abs(now[i] - prev[i]) <= PIXEL_DIFF) continue;
           changed++;
-          cells.add(Math.floor(i / WIDTH / CELL) * cols + Math.floor((i % WIDTH) / CELL));
+          const c = Math.floor(i / WIDTH / CELL) * cols + Math.floor((i % WIDTH) / CELL);
+          cells.set(c, (cells.get(c) ?? 0) + 1);
         }
-        samples.push({ cells: [...cells], ratio: changed / size });
+        const echo = [];
+        for (const [c, n] of cells) {
+          // 游標常常跨在兩三格上，連周圍一起算
+          const around = [-1, 0, 1].reduce((sum, row) => sum + [-1, 0, 1].reduce((t, col) => t + (cells.get(c + row * cols + col) ?? 0), 0), 0);
+          if (around >= BLINK) blinked.set(c, samples.length);
+          else if (n === 1 && samples.length - blinked.get(c) <= 2) echo.push(c);
+        }
+        samples.push({ cells: [...cells.keys()], echo, ratio: changed / size });
         prev = Buffer.from(now);
       }
     },
@@ -101,15 +116,16 @@ function freshness(samples) {
 /**
  * 每一格是哪一種：
  * play：新的位置一直在變（打字、移動滑鼠、捲動）；wait：同一塊一直在變（轉圈、計秒）；idle：不動，或只有游標在閃。
- * @param {{ cells: number[], ratio: number }[]} samples
+ * @param {{ cells: number[], echo?: number[], ratio: number }[]} samples
  */
 export function classify(samples, fresh = freshness(samples)) {
   const around = (i, half) => [Math.max(0, i - half), Math.min(samples.length, i + half + 1)];
+  const solid = samples.map(({ cells, echo }) => (echo?.length ? cells.filter((c) => !echo.includes(c)) : cells));
   const spinning = samples.map((_, i) => {
     const [a, b] = around(i, FPS);
     const count = new Map();
-    for (let k = a; k < b; k++) for (const c of samples[k].cells) count.set(c, (count.get(c) ?? 0) + 1);
-    // 游標一秒閃兩下以內，佔不到兩成
+    for (let k = a; k < b; k++) for (const c of solid[k]) count.set(c, (count.get(c) ?? 0) + 1);
+    // 游標一秒閃兩下以內，佔不到兩成；連殘影一起算會超過門檻
     return Math.max(0, ...count.values()) / (b - a) >= 0.35;
   });
   const kinds = samples.map((_, i) => {
@@ -292,6 +308,37 @@ export async function grab(file, times, filter = "null") {
   return order.map((k, i) => pngs[k] ?? (() => { throw new Error(`${file} 在 ${round(times[i])} 秒沒有畫面`); })());
 }
 
+/** 原本錄影的第 t 秒在剪好的影片裡是第幾秒；剪掉的時間算到下一段開頭。 */
+function cutTime(segments, t) {
+  let at = 0;
+  for (const { from, to, speed } of segments) {
+    if (t < to) return at + Math.max(0, t - from) / speed;
+    at += (to - from) / speed;
+  }
+  return at;
+}
+
+/**
+ * 檢查圖要抽剪好的影片的哪幾秒：平均 16 格；有遮東西時再加上每個遮蓋起訖的前後，和畫面變動的時刻（samples，每秒 RENDER_FPS 格），
+ * 因為起訖寫錯，或畫面一捲動，遮住的內容就會露出來，常常不到半秒。skipped 是放不下的格數。
+ */
+export function checkTimes(total, { samples = [], covers = [], segments = [] } = {}) {
+  const last = Math.max(0, Math.floor((total - 0.05) * RENDER_FPS));
+  const frame = (t) => Math.min(last, Math.max(0, Math.round(t * RENDER_FPS)));
+  const frames = new Set(Array.from({ length: CHECK_EVEN }, (_, i) => frame((i * (total - 0.15)) / (CHECK_EVEN - 1))));
+  const spans = covers.map(({ from, to }) => [from === undefined ? 0 : cutTime(segments, from), to === undefined ? total : cutTime(segments, to)]);
+  // 加速的段落裡露出來的時間更短，所以緊接的一格和隔幾格都看
+  covers.forEach(({ from, to }, i) => {
+    if (from !== undefined) for (const n of [4, 2]) frames.add(frame(spans[i][0] - n / RENDER_FPS));
+    if (to !== undefined) for (const n of [2, 4]) frames.add(frame(spans[i][1] + n / RENDER_FPS));
+  });
+  const near = (t) => spans.some(([from, to]) => t >= from - 1 && t <= to + 1);
+  const changes = samples.flatMap(({ ratio }, i) => (i <= last && !frames.has(i) && (ratio >= MOVING || (ratio >= CHECK_NEAR && near(i / RENDER_FPS))) ? [i] : []));
+  const count = Math.min(changes.length, CHECK_CHANGES);
+  for (let i = 0; i < count; i++) frames.add(changes[Math.round((i * (changes.length - 1)) / Math.max(1, count - 1))]);
+  return { times: [...frames].sort((a, b) => a - b).map((n) => n / RENDER_FPS), skipped: changes.length - count };
+}
+
 /** 還沒遮的畫面放系統暫存資料夾：<out> 通常會一起 commit，不能留在那裡。 */
 const privateDir = () => mkdtemp(path.join(os.tmpdir(), "mdv-recording-"));
 
@@ -314,7 +361,7 @@ async function sheet(out, cells, portrait) {
 
 const list = (segments) => segments.map((s, i) => `  ${i + 1}. ${s.from}–${s.to} 秒 ${s.why ?? ""}${s.speed === 1 ? "" : `（${s.speed} 倍速）`}`).join("\n");
 
-/** 輸出的三個檔案：MP4、GIF、檢查圖。 */
+/** 輸出的檔案：MP4、GIF、檢查圖（超過一張時，後面的加 -2、-3）。 */
 const outputs = (base) => [base + ".mp4", base + ".gif", base + "-check.png"];
 
 async function plan(video, args) {
@@ -403,14 +450,24 @@ async function render(planFile, args) {
     await removeGifSource(source);
   }
 
-  // 剪好的影片平均抽 16 格：遮的東西會跟著畫面捲走，只看剪接點看不出來
-  const total = (await probe(mp4)).duration;
-  const times = Array.from({ length: 16 }, (_, i) => round((i * (total - 0.15)) / 15));
+  // 抽剪好的影片：遮的東西會跟著畫面捲走，只看剪接點看不出來
+  const cut = await probe(mp4), total = cut.duration;
+  const { times, skipped } = checkTimes(total, covers.length ? { samples: await measure(mp4, cut, RENDER_FPS), covers, segments } : {});
   const pngs = await grab(mp4, times, "scale=760:-2");
-  await sheet(check, times.map((t, i) => ({ png: pngs[i], label: `${t} 秒` })), portrait);
+  const cells = times.map((t, i) => ({ png: pngs[i], label: `${round(t)} 秒` }));
+  const page = (n) => (n === 1 ? check : check.replace(/\.png$/, `-${n}.png`));
+  const checks = [];
+  for (let i = 0; i < cells.length; i += CHECK_PAGE) {
+    checks.push(page(checks.length + 1));
+    await sheet(checks.at(-1), cells.slice(i, i + CHECK_PAGE), portrait);
+  }
+  // 上次算圖留下的後幾張已經不是這支影片的，不清掉會看錯
+  for (let n = checks.length + 1; existsSync(page(n)); n++) await rm(page(n));
 
   const mb = (await stat(gif)).size / 1048576;
-  console.log(`完成：${info.duration} 秒 → ${total} 秒，遮住 ${covers.length} 個區域\nMP4   ${mp4}\nGIF   ${gif}（${gifWidth} 寬、${mb.toFixed(1)} MB）\n檢查圖 ${check}（公開前先看過：有沒有帳號、信箱、金鑰）`);
+  console.log(`完成：${info.duration} 秒 → ${total} 秒，遮住 ${covers.length} 個區域\nMP4   ${mp4}\nGIF   ${gif}（${gifWidth} 寬、${mb.toFixed(1)} MB）\n檢查圖 ${checks.join("\n       ")}\n（公開前每一張都要看過：有沒有帳號、信箱、金鑰）`);
+  if (covers.length) console.log("提醒：檢查圖抽了遮蓋起訖和畫面變動的時刻，但很小的移動可能沒抽到；遮住的內容移動過，就要逐格看過 MP4");
+  if (skipped) console.log(`提醒：畫面一直在變，檢查圖還有 ${skipped} 格放不下，請逐格看過 MP4`);
   if (mb > 5) console.log("提醒：GIF 超過 5 MB，放 README 偏大；加 --gif-colors 64 --gif-fps 10，或剪短一點");
   const fastest = Math.max(...segments.map((s) => s.speed));
   if (fastest > 1) console.log(`放進 README 或 PR 時請照實寫：等待的部分加速了，最多 ${fastest} 倍`);
